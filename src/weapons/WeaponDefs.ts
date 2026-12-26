@@ -1,9 +1,54 @@
-import { WeaponDef, WeaponId } from '../core/types';
+import { AudioEventId, WeaponDef, WeaponId } from '../core/types';
 
 export type ReloadPhase = 'none' | 'mag_out' | 'mag_in' | 'bolt_rack';
 
+export type WeaponAnimClip =
+  | 'idle'
+  | 'draw'
+  | 'holster'
+  | 'shoot'
+  | 'reload'
+  | 'reload_start'
+  | 'reload_shell'
+  | 'reload_end'
+  | 'melee'
+  | 'charge';
+
+export interface ReloadAudioEvent {
+  timeSec: number;
+  audioId: AudioEventId;
+  volume?: number;
+  pitch?: number;
+  phase?: ReloadPhase;
+}
+
+export interface RomWeaponTimings {
+  drawSec: number;
+  drawCancelAfterSec: number;
+  drawCockEventSec?: number;
+  holsterSec: number;
+  shootClipSec: number;
+  shootPumpSfxSec?: number;
+  reloadSec: number;
+  reloadEvents: ReloadAudioEvent[];
+  // Interruptible shell-by-shell reload (SPAS-12)
+  shellByShell?: boolean;
+  reloadStartSec?: number;
+  reloadPerShellSec?: number;
+  reloadEndSec?: number;
+  reloadEndPumpSfxSec?: number;
+  // Weapon-specific melee
+  meleeSec: number;
+  meleeImpactSec: number;
+  meleeFlipSec?: number;
+  meleeCamShakeOnImpact?: boolean;
+  // ADS timing
+  adsTransitionSec: number;
+}
+
 export interface ExtendedWeaponDef extends WeaponDef {
   burstCount?: number;
+  burstIntervalSec?: number;
   burstDelaySec?: number;
   falloffStartRatio?: number;
   falloffStartMeters?: number;
@@ -11,6 +56,7 @@ export interface ExtendedWeaponDef extends WeaponDef {
   shellReloadInterruptible?: boolean;
   ejectsShells?: boolean;
   shellColor?: string;
+  romTimings: RomWeaponTimings;
 }
 
 export const WEAPON_GLOBAL_TUNING = {
@@ -19,7 +65,7 @@ export const WEAPON_GLOBAL_TUNING = {
   crouchSpreadMultiplier: 0.65,
   moveSpreadMultiplier: 1.35,
   airSprintSpreadMultiplier: 1.85,
-  adsSpreadReductionFactor: 0.25, // 75% tighter spread during iron-sight ADS
+  adsSpreadReductionFactor: 0.25,
   adsRecoilMultiplier: 0.62,
   limbDamageMultiplier: 0.75,
   switchDurationSec: 0.26,
@@ -27,9 +73,6 @@ export const WEAPON_GLOBAL_TUNING = {
   adsEnterSec: 0.16,
   adsExitSec: 0.13,
   sprintToFireSec: 0.14,
-  reloadMagOutAt: 0.08,
-  reloadMagInAt: 0.52,
-  reloadBoltRackAt: 0.8,
 } as const;
 
 export const MELEE_TUNING = {
@@ -81,8 +124,8 @@ export const CANISTER_TUNING = {
 } as const;
 
 export const ASE_TUNING = {
-  equipDurationSec: 0.24,
-  scanRangeMeters: 18.0,
+  equipDurationSec: 0.35,
+  scanRangeMeters: 22.0,
   revealAuraRadiusMeters: 22.0,
   nearbyCounterRadiusMeters: 25.0,
   pulseIntervalSec: 1.8,
@@ -93,6 +136,11 @@ export const ASE_TUNING = {
   objectiveGuideDurationSec: 3.0,
 } as const;
 
+const DEG_TO_RAD = Math.PI / 180;
+
+/**
+ * 1-to-1 Quantum3 Wii ROM weapon specifications (from research/rom/weapons/weapon-engine-spec.json)
+ */
 export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
   usp45: {
     id: 'usp45',
@@ -100,20 +148,20 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     shortName: 'USP45',
     slot: 1,
     fireMode: 'semi',
-    damage: 28,
-    headshotMultiplier: 2.0,
-    rpm: 360,
+    damage: 24,
+    headshotMultiplier: 2.4,
+    rpm: 400,
     magSize: 18,
     startingReserve: 90,
     maxReserve: 126,
-    reloadSeconds: 1.35,
-    hipSpread: 0.018,
-    adsSpread: 0.0045,
-    spreadPerShot: 0.008,
+    reloadSeconds: 1.933,
+    hipSpread: 1.6 * DEG_TO_RAD,
+    adsSpread: 0.4 * DEG_TO_RAD,
+    spreadPerShot: 0.0075,
     maxSpread: 0.065,
-    recoilPitch: 0.022,
+    recoilPitch: 1.8 * DEG_TO_RAD,
     recoilYaw: 0.006,
-    adsFov: 54,
+    adsFov: 58,
     range: 65,
     falloffStartRatio: 0.65,
     minFalloffMultiplier: 0.6,
@@ -122,6 +170,23 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     tracerColor: '#FFD27D',
     audioFireId: 'fire_usp45',
     audioReloadId: 'reload_complete',
+    romTimings: {
+      drawSec: 1.367,
+      drawCancelAfterSec: 0.36,
+      drawCockEventSec: 0.8,
+      holsterSec: 0.567,
+      shootClipSec: 0.6,
+      reloadSec: 1.933,
+      reloadEvents: [
+        { timeSec: 0.0, audioId: 'reload_mag_out', volume: 0.8, phase: 'mag_out' },
+        { timeSec: 1.467, audioId: 'reload_mag_in', volume: 0.86, phase: 'mag_in' },
+        { timeSec: 1.65, audioId: 'reload_bolt_rack', volume: 0.88, phase: 'bolt_rack' },
+      ],
+      meleeSec: 1.067,
+      meleeImpactSec: 0.2,
+      meleeFlipSec: 0.533,
+      adsTransitionSec: 0.14,
+    },
   },
   mp5: {
     id: 'mp5',
@@ -131,18 +196,18 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     fireMode: 'auto',
     damage: 17,
     headshotMultiplier: 2.0,
-    rpm: 750,
+    rpm: 780,
     magSize: 32,
     startingReserve: 128,
     maxReserve: 224,
-    reloadSeconds: 1.85,
-    hipSpread: 0.028,
-    adsSpread: 0.007,
+    reloadSeconds: 2.933,
+    hipSpread: 2.4 * DEG_TO_RAD,
+    adsSpread: 0.75 * DEG_TO_RAD,
     spreadPerShot: 0.0065,
     maxSpread: 0.095,
-    recoilPitch: 0.014,
-    recoilYaw: 0.009,
-    adsFov: 54,
+    recoilPitch: 1.15 * DEG_TO_RAD,
+    recoilYaw: 0.0085,
+    adsFov: 55,
     range: 55,
     falloffStartRatio: 0.55,
     minFalloffMultiplier: 0.55,
@@ -151,6 +216,23 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     tracerColor: '#FFC25C',
     audioFireId: 'fire_mp5',
     audioReloadId: 'reload_complete',
+    romTimings: {
+      drawSec: 0.767,
+      drawCancelAfterSec: 0.3,
+      holsterSec: 0.8,
+      shootClipSec: 0.967,
+      reloadSec: 2.933,
+      reloadEvents: [
+        { timeSec: 0.2, audioId: 'reload_bolt_rack', volume: 0.78, pitch: 1.08, phase: 'mag_out' },
+        { timeSec: 1.0, audioId: 'reload_mag_out', volume: 0.82, phase: 'mag_out' },
+        { timeSec: 1.567, audioId: 'reload_mag_in', volume: 0.88, phase: 'mag_in' },
+        { timeSec: 2.367, audioId: 'reload_bolt_rack', volume: 0.92, pitch: 0.96, phase: 'bolt_rack' },
+      ],
+      meleeSec: 0.933,
+      meleeImpactSec: 0.133,
+      meleeCamShakeOnImpact: true,
+      adsTransitionSec: 0.15,
+    },
   },
   scar: {
     id: 'scar',
@@ -159,22 +241,23 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     slot: 3,
     fireMode: 'burst',
     burstCount: 3,
+    burstIntervalSec: 0.075,
     burstDelaySec: 0.24,
-    damage: 24,
-    headshotMultiplier: 2.2,
-    rpm: 680,
+    damage: 28,
+    headshotMultiplier: 2.35,
+    rpm: 560,
     magSize: 36,
-    startingReserve: 108,
+    startingReserve: 144,
     maxReserve: 252,
-    reloadSeconds: 2.15,
-    hipSpread: 0.02,
-    adsSpread: 0.003,
+    reloadSeconds: 2.233,
+    hipSpread: 2.1 * DEG_TO_RAD,
+    adsSpread: 0.28 * DEG_TO_RAD,
     spreadPerShot: 0.005,
     maxSpread: 0.06,
-    recoilPitch: 0.018,
+    recoilPitch: 1.55 * DEG_TO_RAD,
     recoilYaw: 0.005,
-    adsFov: 32,
-    range: 120,
+    adsFov: 34,
+    range: 115,
     falloffStartRatio: 0.7,
     minFalloffMultiplier: 0.65,
     ejectsShells: true,
@@ -182,29 +265,44 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     tracerColor: '#FFE49E',
     audioFireId: 'fire_scar',
     audioReloadId: 'reload_complete',
+    romTimings: {
+      drawSec: 1.433,
+      drawCancelAfterSec: 0.38,
+      holsterSec: 0.567,
+      shootClipSec: 0.967,
+      reloadSec: 2.233,
+      reloadEvents: [
+        { timeSec: 0.35, audioId: 'reload_mag_out', volume: 0.82, phase: 'mag_out' },
+        { timeSec: 1.067, audioId: 'reload_mag_in', volume: 0.88, phase: 'mag_in' },
+        { timeSec: 1.72, audioId: 'reload_bolt_rack', volume: 0.9, phase: 'bolt_rack' },
+      ],
+      meleeSec: 0.867,
+      meleeImpactSec: 0.1,
+      adsTransitionSec: 0.17,
+    },
   },
   shotgun: {
     id: 'shotgun',
-    name: 'SPAS-12 Shotgun',
+    name: 'SPAS 12 Shotgun',
     shortName: 'SPAS-12',
     slot: 4,
     fireMode: 'semi',
     pellets: 8,
-    damage: 16,
-    headshotMultiplier: 1.5,
-    rpm: 75,
+    damage: 18,
+    headshotMultiplier: 1.75,
+    rpm: 68,
     magSize: 8,
-    startingReserve: 24,
+    startingReserve: 32,
     maxReserve: 56,
     reloadSeconds: 2.6,
     shellReloadInterruptible: true,
-    hipSpread: 0.068,
-    adsSpread: 0.044,
+    hipSpread: 5.8 * DEG_TO_RAD,
+    adsSpread: 3.8 * DEG_TO_RAD,
     spreadPerShot: 0.022,
     maxSpread: 0.11,
-    recoilPitch: 0.055,
+    recoilPitch: 5.2 * DEG_TO_RAD,
     recoilYaw: 0.014,
-    adsFov: 56,
+    adsFov: 60,
     range: 28,
     falloffStartMeters: 10,
     minFalloffMultiplier: 0.3,
@@ -213,57 +311,88 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     tracerColor: '#FFB04D',
     audioFireId: 'fire_shotgun',
     audioReloadId: 'reload_complete',
+    romTimings: {
+      drawSec: 1.033,
+      drawCancelAfterSec: 0.35,
+      holsterSec: 0.967,
+      shootClipSec: 1.567,
+      shootPumpSfxSec: 0.733,
+      reloadSec: 2.366,
+      reloadEvents: [],
+      shellByShell: true,
+      reloadStartSec: 0.333,
+      reloadPerShellSec: 0.7,
+      reloadEndSec: 1.333,
+      reloadEndPumpSfxSec: 0.4,
+      meleeSec: 0.933,
+      meleeImpactSec: 0.1,
+      adsTransitionSec: 0.18,
+    },
   },
   sniper: {
     id: 'sniper',
-    name: 'HVS-45 Marksman',
-    shortName: 'HVS-45',
+    name: 'Strike Rifle',
+    shortName: 'STRIKE RIFLE',
     slot: 4,
     fireMode: 'semi',
-    damage: 85,
-    headshotMultiplier: 2.5,
-    rpm: 55,
+    damage: 78,
+    headshotMultiplier: 2.8,
+    rpm: 75,
     magSize: 6,
-    startingReserve: 18,
+    startingReserve: 24,
     maxReserve: 36,
-    reloadSeconds: 2.45,
-    hipSpread: 0.045,
-    adsSpread: 0.001,
-    spreadPerShot: 0.025,
+    reloadSeconds: 3.6,
+    hipSpread: 3.2 * DEG_TO_RAD,
+    adsSpread: 0.08 * DEG_TO_RAD,
+    spreadPerShot: 0.024,
     maxSpread: 0.09,
-    recoilPitch: 0.062,
+    recoilPitch: 4.2 * DEG_TO_RAD,
     recoilYaw: 0.01,
-    adsFov: 22,
-    range: 180,
+    adsFov: 24,
+    range: 160,
     falloffStartRatio: 0.85,
     minFalloffMultiplier: 0.8,
-    ejectsShells: true,
-    shellColor: '#DFB95E',
-    tracerColor: '#7CF3FF',
+    ejectsShells: false,
+    tracerColor: '#FF9B40',
     audioFireId: 'fire_sniper',
     audioReloadId: 'reload_complete',
+    romTimings: {
+      drawSec: 1.033,
+      drawCancelAfterSec: 0.35,
+      holsterSec: 0.4,
+      shootClipSec: 0.967,
+      reloadSec: 3.6,
+      reloadEvents: [
+        { timeSec: 0.5, audioId: 'reload_mag_out', volume: 0.82, phase: 'mag_out' },
+        { timeSec: 2.1, audioId: 'reload_mag_in', volume: 0.88, phase: 'mag_in' },
+        { timeSec: 3.0, audioId: 'reload_bolt_rack', volume: 0.88, phase: 'bolt_rack' },
+      ],
+      meleeSec: 1.133,
+      meleeImpactSec: 0.15,
+      adsTransitionSec: 0.18,
+    },
   },
   deatomizer: {
     id: 'deatomizer',
     name: 'Deatomizer Mk4',
     shortName: 'DEATOMIZER',
     slot: 4,
-    fireMode: 'semi',
-    damage: 32,
-    headshotMultiplier: 1.8,
-    rpm: 240,
+    fireMode: 'auto',
+    damage: 26,
+    headshotMultiplier: 2.0,
+    rpm: 420,
     magSize: 18,
     startingReserve: 54,
     maxReserve: 90,
-    reloadSeconds: 2.0,
-    hipSpread: 0.016,
-    adsSpread: 0.004,
+    reloadSeconds: 3.0,
+    hipSpread: 1.4 * DEG_TO_RAD,
+    adsSpread: 0.35 * DEG_TO_RAD,
     spreadPerShot: 0.006,
     maxSpread: 0.05,
-    recoilPitch: 0.02,
+    recoilPitch: 1.3 * DEG_TO_RAD,
     recoilYaw: 0.005,
-    adsFov: 52,
-    range: 110,
+    adsFov: 50,
+    range: 85,
     projectileSpeed: 65,
     falloffStartRatio: 0.75,
     minFalloffMultiplier: 0.7,
@@ -271,6 +400,21 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     tracerColor: '#45F0FF',
     audioFireId: 'fire_scar',
     audioReloadId: 'reload_complete',
+    romTimings: {
+      drawSec: 0.8,
+      drawCancelAfterSec: 0.3,
+      holsterSec: 0.767,
+      shootClipSec: 2.8,
+      reloadSec: 3.0,
+      reloadEvents: [
+        { timeSec: 0.45, audioId: 'reload_mag_out', volume: 0.82, phase: 'mag_out' },
+        { timeSec: 1.5, audioId: 'reload_mag_in', volume: 0.88, phase: 'mag_in' },
+        { timeSec: 2.3, audioId: 'reload_bolt_rack', volume: 0.86, pitch: 1.15, phase: 'bolt_rack' },
+      ],
+      meleeSec: 1.133,
+      meleeImpactSec: 0.1,
+      adsTransitionSec: 0.16,
+    },
   },
   ase: {
     id: 'ase',
@@ -292,12 +436,23 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     recoilPitch: 0,
     recoilYaw: 0,
     adsFov: 68,
-    range: 18,
+    range: 22,
     minFalloffMultiplier: 1.0,
     ejectsShells: false,
     tracerColor: '#38E4FF',
     audioFireId: 'ase_scan_tick',
     audioReloadId: 'ase_toggle',
+    romTimings: {
+      drawSec: 0.35,
+      drawCancelAfterSec: 0.12,
+      holsterSec: 0.25,
+      shootClipSec: 0.5,
+      reloadSec: 0,
+      reloadEvents: [],
+      meleeSec: 0.7,
+      meleeImpactSec: 0.15,
+      adsTransitionSec: 0.16,
+    },
   },
 };
 

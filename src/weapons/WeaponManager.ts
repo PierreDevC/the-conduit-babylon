@@ -30,12 +30,12 @@ import { AseScanner } from './AseScanner';
 import { Ballistics, resolveMeshMetadata } from './Ballistics';
 import { GrenadeSystem } from './GrenadeSystem';
 import {
-  ASE_TUNING,
   ExtendedWeaponDef,
   FIREARM_ORDER,
   MELEE_TUNING,
   ReloadPhase,
   WEAPON_GLOBAL_TUNING,
+  WeaponAnimClip,
   getWeaponDef,
 } from './WeaponDefs';
 
@@ -61,6 +61,9 @@ interface ExtendedWeaponAnimationState extends WeaponAnimationState {
   reloadPhase?: ReloadPhase;
   strafeTilt?: number;
   landingJolt?: number;
+  animClip?: WeaponAnimClip;
+  animTime?: number;
+  animDuration?: number;
 }
 
 interface ExtendedWeaponViewmodelHandle extends WeaponViewmodelHandle {
@@ -75,6 +78,8 @@ interface BuiltViewmodel {
   aseOrb?: TransformNode;
   aseRings?: TransformNode[];
 }
+
+type ShellReloadStage = 'none' | 'start' | 'shell' | 'end';
 
 function clamp(v: number, min: number, max: number): number {
   if (!Number.isFinite(v)) return min;
@@ -93,12 +98,12 @@ const VIEWMODEL_ADS_OFFSET = new Vector3(0.0, -0.145, 0.34);
 const VIEWMODEL_ASE_OFFSET = new Vector3(0.2, -0.16, 0.46);
 
 /**
- * Call of Duty-grade weapon & gadget sandbox implementing IWeaponSubsystem (PC + Gamepad):
- * - True Iron-Sight / Optic ADS (0..1 adsProgress over 0.16s, 75% tighter spread, FOV zoom, audio)
- * - Tactical Sprint-to-Fire (0.14s snap out of sprint when firing/ADS)
- * - Multi-stage animated reloads (mag_out -> mag_in -> bolt_rack) with per-stage audio
- * - Brass shell casing ejection ('shell_eject') + muzzle gunsmoke ('gunsmoke')
- * - Full Gamepad controls (RT/LT/X/RB/LB/Y/D-Pad) + Secondary Weapon HUD snapshot
+ * 1-to-1 Quantum3 Wii ROM + Call of Duty FPS weapon & gadget sandbox:
+ * - Exact ROM draw/holster durations (with crisp cancel-to-switch & USP45 0.80s slide cock)
+ * - Exact ROM reload durations & event-frame SFX (USP45 1.933s, MP5 2.933s HK slap, SCAR 2.233s, Deatomizer 3.0s, Strike Rifle 3.6s)
+ * - True SPAS-12 interruptible shell-by-shell reload (0.333s start -> 0.700s/shell -> 1.333s pump close) + 0.733s post-shot pump SFX
+ * - Exact weapon-specific melee timelines (USP45 1.067s w/ 0.200s impact & 0.533s MeleeFlip pistol twirl; MP5 0.933s w/ CamShake1)
+ * - Drives @assets-vfx's 30fps Quantum3 bone curve player every frame via (animClip, animTime, animDuration)
  */
 export class WeaponManager implements IWeaponSubsystem {
   public readonly ballistics: Ballistics;
@@ -120,7 +125,7 @@ export class WeaponManager implements IWeaponSubsystem {
   private activeWeaponId: WeaponId = 'usp45';
   private previousFirearmId: WeaponId = 'usp45';
 
-  // Firing, burst, ADS, sprint-to-fire, reload & switch state
+  // Input & ADS / Sprint-to-Fire state
   private mouseFireHeld = false;
   private mouseFireJustPressed = false;
   private mouseAdsHeld = false;
@@ -129,21 +134,39 @@ export class WeaponManager implements IWeaponSubsystem {
   private adsProgress = 0;
   private sprintToFireTimer = 0;
 
+  // Firing, burst & shoot animation clip state
   private fireCooldown = 0;
   private burstRemaining = 0;
   private burstBuffered = false;
   private emptyAutoReloadTimer = -1;
+  private shootAnimTime = 0;
+  private shootAnimDuration = 0;
+  private shootPumpSfxFired = false;
 
+  // Draw / Holster state machine (1-to-1 ROM timings with crisp cancel-to-switch)
+  private holsterElapsed = 0;
+  private holsterDuration = 0;
+  private pendingWeaponId: WeaponId | null = null;
+  private drawElapsed = 0;
+  private drawDuration = 0;
+  private drawCockFired = false;
+
+  // Magazine reload state (1-to-1 ROM event timelines)
   private isReloading = false;
   private reloadElapsed = 0;
-  private reloadDuration = 1.5;
+  private reloadDuration = 1.933;
   private reloadPhase: ReloadPhase = 'none';
-  private reloadMagOutFired = false;
-  private reloadMagInFired = false;
-  private reloadBoltRackFired = false;
+  private firedReloadEventIndices = new Set<number>();
 
-  private switchTimer = 0;
-  private switchDuration: number = WEAPON_GLOBAL_TUNING.switchDurationSec;
+  // SPAS-12 interruptible shell-by-shell reload state
+  private shellReloadStage: ShellReloadStage = 'none';
+  private shellStageElapsed = 0;
+  private shellStageDuration = 0;
+  private shellInsertedThisCycle = false;
+  private shellEndPumpFired = false;
+  private shellReloadInterrupted = false;
+  private shellsLoadedThisReload = 0;
+  private shellsNeededAtStart = 0;
 
   // Dynamic spread & recoil visual kick
   private spreadBloom = 0;
@@ -151,12 +174,18 @@ export class WeaponManager implements IWeaponSubsystem {
   private viewRecoilZ = 0;
   private viewRecoilPitch = 0;
 
-  // Melee bash state
-  private meleeTimer = 0;
+  // Weapon-specific melee bash state
+  private meleeElapsed = 0;
+  private meleeDuration = 0;
+  private meleeImpactTime = 0.2;
+  private meleeFlipTime: number | undefined;
+  private meleeCamShake = false;
   private meleeCooldown = 0;
   private meleeHitExecuted = false;
+  private meleeFlipExecuted = false;
 
-  // Viewmodel rig
+  // Idle clip accumulator & viewmodel rig
+  private idleAnimTime = 0;
   private readonly viewmodelAnchor: TransformNode;
   private viewmodels = new Map<WeaponId, BuiltViewmodel>();
   private swayX = 0;
@@ -277,6 +306,24 @@ export class WeaponManager implements IWeaponSubsystem {
     return this.activeWeaponId;
   }
 
+  public isHolstering(): boolean {
+    return this.holsterDuration > 0 && this.pendingWeaponId !== null;
+  }
+
+  public isDrawing(): boolean {
+    return this.drawDuration > 0 && this.drawElapsed < this.drawDuration;
+  }
+
+  private isDrawBlockingAction(): boolean {
+    if (!this.isDrawing()) return false;
+    const cancelAfter = getWeaponDef(this.activeWeaponId).romTimings.drawCancelAfterSec;
+    return this.drawElapsed < cancelAfter;
+  }
+
+  public isMeleeActive(): boolean {
+    return this.meleeDuration > 0 && this.meleeElapsed < this.meleeDuration;
+  }
+
   // --------------------------------------------------------------------------
   // IWeaponSubsystem Implementation
   // --------------------------------------------------------------------------
@@ -317,6 +364,32 @@ export class WeaponManager implements IWeaponSubsystem {
     return other ? (this.inventory.get(other) ?? null) : null;
   }
 
+  private computeNormalizedReloadProgress(): number {
+    if (!this.isReloading) return 0;
+
+    if (this.shellReloadStage !== 'none') {
+      const def = getWeaponDef(this.activeWeaponId);
+      const startSec = def.romTimings.reloadStartSec ?? 0.333;
+      const shellSec = def.romTimings.reloadPerShellSec ?? 0.7;
+      const endSec = def.romTimings.reloadEndSec ?? 1.333;
+      const totalPlanned =
+        startSec + Math.max(1, this.shellsNeededAtStart) * shellSec + endSec;
+      let elapsed = 0;
+      if (this.shellReloadStage === 'start') {
+        elapsed = this.shellStageElapsed;
+      } else if (this.shellReloadStage === 'shell') {
+        elapsed = startSec + this.shellsLoadedThisReload * shellSec + this.shellStageElapsed;
+      } else {
+        const doneShells = Math.max(1, this.shellsLoadedThisReload);
+        const totalActual = startSec + doneShells * shellSec + endSec;
+        return clamp((startSec + doneShells * shellSec + this.shellStageElapsed) / totalActual, 0, 1);
+      }
+      return clamp(elapsed / Math.max(0.01, totalPlanned), 0, 1);
+    }
+
+    return clamp(this.reloadElapsed / Math.max(0.01, this.reloadDuration), 0, 1);
+  }
+
   public getWeaponSnapshot(): WeaponStateSnapshot {
     const def = getWeaponDef(this.activeWeaponId);
     const entry = this.inventory.get(this.activeWeaponId);
@@ -330,9 +403,7 @@ export class WeaponManager implements IWeaponSubsystem {
       ammoReserve: this.activeWeaponId === 'ase' ? 0 : (entry?.ammoReserve ?? 0),
       magSize: def.magSize,
       isReloading: this.isReloading,
-      reloadProgress: this.isReloading
-        ? clamp(this.reloadElapsed / Math.max(0.01, this.reloadDuration), 0, 1)
-        : 0,
+      reloadProgress: this.computeNormalizedReloadProgress(),
       isAds: this.adsProgress > 0.5,
       adsProgress: this.adsProgress,
       sprintProgress: this.player.getSprintProgress(),
@@ -368,15 +439,26 @@ export class WeaponManager implements IWeaponSubsystem {
     this.burstRemaining = 0;
     this.burstBuffered = false;
     this.emptyAutoReloadTimer = -1;
+    this.shootAnimTime = 0;
+    this.shootAnimDuration = 0;
+    this.shootPumpSfxFired = false;
+    this.holsterElapsed = 0;
+    this.holsterDuration = 0;
+    this.pendingWeaponId = null;
+    this.drawElapsed = 0;
+    this.drawDuration = 0;
+    this.drawCockFired = false;
     this.cancelReload();
-    this.switchTimer = 0;
     this.spreadBloom = 0;
     this.timeSinceLastShot = 999;
     this.viewRecoilZ = 0;
     this.viewRecoilPitch = 0;
-    this.meleeTimer = 0;
+    this.meleeElapsed = 0;
+    this.meleeDuration = 0;
     this.meleeCooldown = 0;
     this.meleeHitExecuted = false;
+    this.meleeFlipExecuted = false;
+    this.idleAnimTime = 0;
 
     this.ballistics.reset();
     this.grenades.reset();
@@ -570,7 +652,7 @@ export class WeaponManager implements IWeaponSubsystem {
   }
 
   // --------------------------------------------------------------------------
-  // Weapon Switching & ASE Toggle
+  // 1-to-1 ROM Weapon Switching (Holster -> Draw with Crisp Cancel-to-Switch)
   // --------------------------------------------------------------------------
 
   private quickSwapWeapon(): void {
@@ -593,119 +675,171 @@ export class WeaponManager implements IWeaponSubsystem {
       this.switchToWeapon(candidates[0]);
       return;
     }
-    const idx = candidates.indexOf(this.activeWeaponId);
+    const base = this.pendingWeaponId ?? this.activeWeaponId;
+    const idx = candidates.indexOf(base);
     const next = candidates[(idx + 1) % candidates.length];
     this.switchToWeapon(next);
   }
 
   private cycleWeapon(direction: 1 | -1): void {
     if (this.ownedOrder.length === 0) return;
-    const baseId =
-      this.activeWeaponId === 'ase' ? this.previousFirearmId : this.activeWeaponId;
+    const current = this.pendingWeaponId ?? this.activeWeaponId;
+    const baseId = current === 'ase' ? this.previousFirearmId : current;
     const idx = Math.max(0, this.ownedOrder.indexOf(baseId));
     const nextIdx = (idx + direction + this.ownedOrder.length) % this.ownedOrder.length;
     this.switchToWeapon(this.ownedOrder[nextIdx]);
   }
 
-  public switchToWeapon(id: WeaponId): boolean {
+  public switchToWeapon(id: WeaponId, immediate = false): boolean {
     if (id === 'ase') {
       this.toggleAse(true);
       return true;
     }
     if (!this.inventory.has(id)) return false;
+
+    // If already holstering toward another weapon, crisply retarget without restarting holster
+    if (this.isHolstering() && !immediate) {
+      if (this.pendingWeaponId === id) return false;
+      this.pendingWeaponId = id;
+      return true;
+    }
+
     if (id === this.activeWeaponId && !this.ase.isActive()) return false;
 
-    if (this.ase.isActive()) {
-      this.ase.setActive(false);
-    }
-
-    if (this.activeWeaponId !== 'ase' && this.activeWeaponId !== id) {
-      this.previousFirearmId = this.activeWeaponId;
-    }
-
-    this.activeWeaponId = id;
+    // Begin ROM holster animation before equipping next firearm
     this.cancelReload();
     this.burstRemaining = 0;
     this.burstBuffered = false;
     this.emptyAutoReloadTimer = -1;
-    this.spreadBloom = 0;
+    this.shootAnimTime = 0;
+    this.shootAnimDuration = 0;
+    this.meleeElapsed = 0;
+    this.meleeDuration = 0;
     this.adsRawProgress = 0;
     this.adsProgress = 0;
     this.wasAdsWanted = false;
 
-    this.switchDuration = WEAPON_GLOBAL_TUNING.switchDurationSec;
-    this.switchTimer = this.switchDuration;
+    const currentDef = getWeaponDef(this.activeWeaponId);
+    // Crisp cancel-to-switch when mid-draw or when immediate swap is requested
+    if (immediate || (this.isDrawing() && this.drawElapsed < 0.28)) {
+      this.commitWeaponSwap(id);
+      return true;
+    }
 
-    this.ensureViewmodel(id);
-    this.showOnlyViewmodel(id);
-
-    this.eventBus.emit('weapon:switched', { weaponId: id });
-    this.eventBus.emit('audio:play', { id: 'weapon_switch', volume: 0.72 });
+    this.pendingWeaponId = id;
+    this.holsterElapsed = 0;
+    this.holsterDuration = currentDef.romTimings.holsterSec;
+    this.drawElapsed = 0;
+    this.drawDuration = 0;
     return true;
+  }
+
+  private commitWeaponSwap(nextId: WeaponId): void {
+    if (this.ase.isActive() && nextId !== 'ase') {
+      this.ase.setActive(false);
+    }
+
+    if (this.activeWeaponId !== 'ase' && this.activeWeaponId !== nextId) {
+      this.previousFirearmId = this.activeWeaponId;
+    }
+
+    this.activeWeaponId = nextId;
+    this.pendingWeaponId = null;
+    this.holsterElapsed = 0;
+    this.holsterDuration = 0;
+    this.spreadBloom = 0;
+    this.shootAnimTime = 0;
+    this.shootAnimDuration = 0;
+    this.shootPumpSfxFired = false;
+
+    const nextDef = getWeaponDef(nextId);
+    this.drawElapsed = 0;
+    this.drawDuration = nextDef.romTimings.drawSec;
+    this.drawCockFired = false;
+
+    this.ensureViewmodel(nextId);
+    this.showOnlyViewmodel(nextId);
+
+    if (nextId === 'ase') {
+      this.ase.setActive(true);
+    }
+
+    this.eventBus.emit('weapon:switched', { weaponId: nextId });
+    if (nextId !== 'ase') {
+      this.eventBus.emit('audio:play', { id: 'weapon_switch', volume: 0.72 });
+    }
   }
 
   private toggleAse(forceState?: boolean): void {
     const targetActive = forceState !== undefined ? forceState : !this.ase.isActive();
 
     if (targetActive) {
-      if (this.activeWeaponId !== 'ase') {
-        this.previousFirearmId = this.activeWeaponId;
-      }
-      this.activeWeaponId = 'ase';
+      if (this.activeWeaponId === 'ase' && !this.isHolstering()) return;
       this.cancelReload();
       this.burstRemaining = 0;
       this.burstBuffered = false;
       this.adsRawProgress = 0;
       this.adsProgress = 0;
       this.wasAdsWanted = false;
-      this.switchDuration = ASE_TUNING.equipDurationSec;
-      this.switchTimer = this.switchDuration;
-
-      this.ensureViewmodel('ase');
-      this.showOnlyViewmodel('ase');
-      this.ase.setActive(true);
-      this.eventBus.emit('weapon:switched', { weaponId: 'ase' });
+      this.commitWeaponSwap('ase');
     } else {
-      this.ase.setActive(false);
       const restoreId = this.inventory.has(this.previousFirearmId)
         ? this.previousFirearmId
         : (this.ownedOrder[0] ?? 'usp45');
-      this.activeWeaponId = restoreId;
-      this.switchDuration = WEAPON_GLOBAL_TUNING.switchDurationSec;
-      this.switchTimer = this.switchDuration;
-
-      this.ensureViewmodel(restoreId);
-      this.showOnlyViewmodel(restoreId);
-      this.eventBus.emit('weapon:switched', { weaponId: restoreId });
-      this.eventBus.emit('audio:play', { id: 'weapon_switch', volume: 0.65 });
+      this.commitWeaponSwap(restoreId);
     }
   }
 
   // --------------------------------------------------------------------------
-  // Multi-Stage Reload, Grenade & Melee Actions
+  // 1-to-1 ROM Magazine & SPAS-12 Shell-by-Shell Reloads
   // --------------------------------------------------------------------------
 
   private tryStartReload(): boolean {
     if (this.activeWeaponId === 'ase') return false;
-    if (this.isReloading || this.switchTimer > 0 || this.meleeTimer > 0) return false;
+    if (this.isReloading || this.isHolstering() || this.isMeleeActive()) return false;
 
     const def = getWeaponDef(this.activeWeaponId);
     const entry = this.inventory.get(this.activeWeaponId);
     if (!entry) return false;
     if (entry.ammoInMag >= def.magSize || entry.ammoReserve <= 0) return false;
 
+    // Allow reloading to cancel trailing draw animation
+    if (this.isDrawing()) {
+      this.drawElapsed = this.drawDuration;
+    }
+
     this.isReloading = true;
-    this.reloadElapsed = 0;
-    this.reloadDuration = def.reloadSeconds;
-    this.reloadPhase = 'mag_out';
-    this.reloadMagOutFired = false;
-    this.reloadMagInFired = false;
-    this.reloadBoltRackFired = false;
     this.burstRemaining = 0;
     this.burstBuffered = false;
     this.emptyAutoReloadTimer = -1;
+    this.shootAnimTime = 0;
+    this.shootAnimDuration = 0;
+
+    if (def.romTimings.shellByShell) {
+      // SPAS-12 1-to-1 ROM interruptible shell-by-shell state machine
+      this.shellReloadStage = 'start';
+      this.shellStageElapsed = 0;
+      this.shellStageDuration = def.romTimings.reloadStartSec ?? 0.333;
+      this.shellInsertedThisCycle = false;
+      this.shellEndPumpFired = false;
+      this.shellReloadInterrupted = false;
+      this.shellsLoadedThisReload = 0;
+      this.shellsNeededAtStart = Math.min(def.magSize - entry.ammoInMag, entry.ammoReserve);
+      this.reloadPhase = 'mag_out';
+      this.eventBus.emit('audio:play', { id: 'reload_start', volume: 0.74 });
+      return true;
+    }
+
+    // Magazine reload driven by exact ROM event timestamps
+    this.shellReloadStage = 'none';
+    this.reloadElapsed = 0;
+    this.reloadDuration = def.romTimings.reloadSec;
+    this.reloadPhase = 'mag_out';
+    this.firedReloadEventIndices.clear();
 
     this.eventBus.emit('audio:play', { id: 'reload_start', volume: 0.72 });
+    // Fire any 0.000s ROM events immediately (e.g. USP45 ClipOut@0.000s)
+    this.processMagazineReloadEvents(def);
     return true;
   }
 
@@ -713,37 +847,125 @@ export class WeaponManager implements IWeaponSubsystem {
     this.isReloading = false;
     this.reloadElapsed = 0;
     this.reloadPhase = 'none';
-    this.reloadMagOutFired = false;
-    this.reloadMagInFired = false;
-    this.reloadBoltRackFired = false;
+    this.firedReloadEventIndices.clear();
+    this.shellReloadStage = 'none';
+    this.shellStageElapsed = 0;
+    this.shellStageDuration = 0;
+    this.shellInsertedThisCycle = false;
+    this.shellEndPumpFired = false;
+    this.shellReloadInterrupted = false;
+    this.shellsLoadedThisReload = 0;
+    this.shellsNeededAtStart = 0;
   }
 
-  private updateReloadStages(): void {
-    const p = clamp(this.reloadElapsed / Math.max(0.01, this.reloadDuration), 0, 1);
+  private processMagazineReloadEvents(def: ExtendedWeaponDef): void {
+    const events = def.romTimings.reloadEvents;
+    for (let i = 0; i < events.length; i++) {
+      if (this.firedReloadEventIndices.has(i)) continue;
+      const ev = events[i];
+      if (this.reloadElapsed >= ev.timeSec) {
+        this.firedReloadEventIndices.add(i);
+        if (ev.phase) {
+          this.reloadPhase = ev.phase;
+        }
+        this.eventBus.emit('audio:play', {
+          id: ev.audioId,
+          volume: ev.volume ?? 0.85,
+          pitch: ev.pitch,
+        });
+      }
+    }
+  }
 
-    if (p < WEAPON_GLOBAL_TUNING.reloadMagInAt) {
+  private updateShellByShellReload(
+    dt: number,
+    def: ExtendedWeaponDef,
+    entry: WeaponInventoryEntry,
+    fireJustPressed: boolean
+  ): void {
+    // Pressing Fire interrupts into reload_end pump close cleanly as soon as >=1 shell is loaded
+    if (
+      fireJustPressed &&
+      entry.ammoInMag > 0 &&
+      this.shellReloadStage !== 'end'
+    ) {
+      this.shellReloadInterrupted = true;
+      if (this.shellReloadStage === 'start') {
+        this.enterShellReloadEnd(def);
+        return;
+      }
+    }
+
+    this.shellStageElapsed += dt;
+
+    if (this.shellReloadStage === 'start') {
       this.reloadPhase = 'mag_out';
-    } else if (p < WEAPON_GLOBAL_TUNING.reloadBoltRackAt) {
+      if (this.shellStageElapsed >= this.shellStageDuration) {
+        if (this.shellReloadInterrupted || entry.ammoInMag >= def.magSize || entry.ammoReserve <= 0) {
+          this.enterShellReloadEnd(def);
+        } else {
+          this.enterNextShellCycle(def);
+        }
+      }
+    } else if (this.shellReloadStage === 'shell') {
       this.reloadPhase = 'mag_in';
-    } else {
-      this.reloadPhase = 'bolt_rack';
-    }
+      // Insert shell +1 ammo & play crisp shell click at mid-stroke (0.35s)
+      if (!this.shellInsertedThisCycle && this.shellStageElapsed >= this.shellStageDuration * 0.5) {
+        this.shellInsertedThisCycle = true;
+        if (entry.ammoInMag < def.magSize && entry.ammoReserve > 0) {
+          entry.ammoInMag += 1;
+          entry.ammoReserve -= 1;
+          this.shellsLoadedThisReload += 1;
+          this.eventBus.emit('audio:play', { id: 'reload_mag_in', volume: 0.86, pitch: 1.04 });
+          this.eventBus.emit('weapon:reloaded', {
+            weaponId: this.activeWeaponId,
+            ammoInMag: entry.ammoInMag,
+            ammoReserve: entry.ammoReserve,
+          });
+        }
+      }
 
-    if (!this.reloadMagOutFired && p >= WEAPON_GLOBAL_TUNING.reloadMagOutAt) {
-      this.reloadMagOutFired = true;
-      this.eventBus.emit('audio:play', { id: 'reload_mag_out', volume: 0.78 });
-    }
-    if (!this.reloadMagInFired && p >= WEAPON_GLOBAL_TUNING.reloadMagInAt) {
-      this.reloadMagInFired = true;
-      this.eventBus.emit('audio:play', { id: 'reload_mag_in', volume: 0.85 });
-    }
-    if (!this.reloadBoltRackFired && p >= WEAPON_GLOBAL_TUNING.reloadBoltRackAt) {
-      this.reloadBoltRackFired = true;
-      this.eventBus.emit('audio:play', { id: 'reload_bolt_rack', volume: 0.88 });
+      if (this.shellStageElapsed >= this.shellStageDuration) {
+        if (
+          this.shellReloadInterrupted ||
+          entry.ammoInMag >= def.magSize ||
+          entry.ammoReserve <= 0
+        ) {
+          this.enterShellReloadEnd(def);
+        } else {
+          this.enterNextShellCycle(def);
+        }
+      }
+    } else if (this.shellReloadStage === 'end') {
+      this.reloadPhase = 'bolt_rack';
+      const pumpAt = def.romTimings.reloadEndPumpSfxSec ?? 0.4;
+      if (!this.shellEndPumpFired && this.shellStageElapsed >= pumpAt) {
+        this.shellEndPumpFired = true;
+        this.eventBus.emit('audio:play', { id: 'reload_bolt_rack', volume: 0.92 });
+      }
+      if (this.shellStageElapsed >= this.shellStageDuration) {
+        this.cancelReload();
+        this.eventBus.emit('audio:play', { id: def.audioReloadId, volume: 0.85 });
+      }
     }
   }
 
-  private completeReload(): void {
+  private enterNextShellCycle(def: ExtendedWeaponDef): void {
+    this.shellReloadStage = 'shell';
+    this.shellStageElapsed = 0;
+    this.shellStageDuration = def.romTimings.reloadPerShellSec ?? 0.7;
+    this.shellInsertedThisCycle = false;
+  }
+
+  private enterShellReloadEnd(def: ExtendedWeaponDef): void {
+    this.shellReloadStage = 'end';
+    this.shellStageElapsed = 0;
+    this.shellStageDuration = def.romTimings.reloadEndSec ?? 1.333;
+    this.shellEndPumpFired = false;
+    this.reloadPhase = 'bolt_rack';
+  }
+
+  private completeMagazineReload(): void {
     const def = getWeaponDef(this.activeWeaponId);
     const entry = this.inventory.get(this.activeWeaponId);
     this.cancelReload();
@@ -766,8 +988,12 @@ export class WeaponManager implements IWeaponSubsystem {
     });
   }
 
+  // --------------------------------------------------------------------------
+  // Grenade & 1-to-1 ROM Weapon-Specific Melee
+  // --------------------------------------------------------------------------
+
   private tryThrowGrenade(): void {
-    if (!this.grenades.canThrow()) return;
+    if (!this.grenades.canThrow() || this.isHolstering()) return;
     this.player.cancelSprint(0.25);
     const aimRay = this.player.aim.getAimRay(40);
     const yaw = this.player.getYaw();
@@ -785,19 +1011,30 @@ export class WeaponManager implements IWeaponSubsystem {
   }
 
   private tryMeleeBash(): void {
-    if (this.meleeCooldown > 0) return;
+    if (this.meleeCooldown > 0 || this.isHolstering()) return;
     this.cancelReload();
     this.player.cancelSprint(0.25);
     this.burstRemaining = 0;
     this.burstBuffered = false;
+    this.shootAnimTime = 0;
+    this.shootAnimDuration = 0;
 
-    this.meleeTimer =
-      MELEE_TUNING.windupSec + MELEE_TUNING.activeWindowSec + MELEE_TUNING.recoverySec;
-    this.meleeCooldown = MELEE_TUNING.cooldownSec;
+    if (this.isDrawing()) {
+      this.drawElapsed = this.drawDuration;
+    }
+
+    const def = getWeaponDef(this.activeWeaponId);
+    this.meleeElapsed = 0;
+    this.meleeDuration = def.romTimings.meleeSec;
+    this.meleeImpactTime = def.romTimings.meleeImpactSec;
+    this.meleeFlipTime = def.romTimings.meleeFlipSec;
+    this.meleeCamShake = Boolean(def.romTimings.meleeCamShakeOnImpact);
+    this.meleeCooldown = Math.max(0.55, def.romTimings.meleeSec * 0.82);
     this.meleeHitExecuted = false;
+    this.meleeFlipExecuted = false;
 
     this.viewmodels.get(this.activeWeaponId)?.handle?.triggerMelee();
-    this.eventBus.emit('audio:play', { id: 'melee_swing', volume: 0.8 });
+    this.eventBus.emit('audio:play', { id: 'melee_swing', volume: 0.82 });
   }
 
   private executeMeleeHitCheck(): void {
@@ -805,6 +1042,10 @@ export class WeaponManager implements IWeaponSubsystem {
     const origin = aimRay.origin;
     const forward = aimRay.direction.normalize();
     const minCos = Math.cos((MELEE_TUNING.arcHalfAngleDeg * Math.PI) / 180);
+
+    if (this.meleeCamShake) {
+      this.eventBus.emit('camera:shake', { intensity: 0.14, durationSec: 0.12 });
+    }
 
     let bestEnemy: {
       entityId: string;
@@ -923,7 +1164,7 @@ export class WeaponManager implements IWeaponSubsystem {
   }
 
   // --------------------------------------------------------------------------
-  // Frame Update (CoD ADS, Sprint-to-Fire, Gamepad, Reloads, Viewmodel Rig)
+  // Frame Update
   // --------------------------------------------------------------------------
 
   public update(dt: number): void {
@@ -937,7 +1178,9 @@ export class WeaponManager implements IWeaponSubsystem {
       return;
     }
 
-    // Consume latest Gamepad snapshot (polled by PlayerController.update)
+    this.idleAnimTime += safeDt;
+
+    // Consume Gamepad inputs
     const gp = this.player.gamepad.getSnapshot();
     if (gp.reloadPressed) this.tryStartReload();
     if (gp.grenadePressed) this.tryThrowGrenade();
@@ -955,26 +1198,70 @@ export class WeaponManager implements IWeaponSubsystem {
 
     // Timers
     if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - safeDt);
-    if (this.switchTimer > 0) this.switchTimer = Math.max(0, this.switchTimer - safeDt);
     if (this.meleeCooldown > 0) this.meleeCooldown = Math.max(0, this.meleeCooldown - safeDt);
     if (this.sprintToFireTimer > 0) {
       this.sprintToFireTimer = Math.max(0, this.sprintToFireTimer - safeDt);
     }
     this.timeSinceLastShot += safeDt;
 
-    // Melee hit window
-    if (this.meleeTimer > 0) {
-      const totalMelee =
-        MELEE_TUNING.windupSec + MELEE_TUNING.activeWindowSec + MELEE_TUNING.recoverySec;
-      const elapsed = totalMelee - this.meleeTimer;
-      if (!this.meleeHitExecuted && elapsed >= MELEE_TUNING.windupSec) {
+    // 1. Holster -> Draw state machine
+    if (this.isHolstering()) {
+      this.holsterElapsed += safeDt;
+      if (this.holsterElapsed >= this.holsterDuration && this.pendingWeaponId) {
+        this.commitWeaponSwap(this.pendingWeaponId);
+      }
+    } else if (this.isDrawing()) {
+      this.drawElapsed += safeDt;
+      const drawCockAt = getWeaponDef(this.activeWeaponId).romTimings.drawCockEventSec;
+      if (
+        drawCockAt !== undefined &&
+        !this.drawCockFired &&
+        this.drawElapsed >= drawCockAt
+      ) {
+        this.drawCockFired = true;
+        this.eventBus.emit('audio:play', { id: 'reload_bolt_rack', volume: 0.72, pitch: 1.06 });
+      }
+      if (this.drawElapsed >= this.drawDuration) {
+        this.drawElapsed = this.drawDuration;
+      }
+    }
+
+    // 2. Shoot animation clip progress & SPAS-12 post-shot pump SFX (@ 0.733s)
+    if (this.shootAnimDuration > 0 && this.shootAnimTime < this.shootAnimDuration) {
+      this.shootAnimTime += safeDt;
+      const pumpAt = getWeaponDef(this.activeWeaponId).romTimings.shootPumpSfxSec;
+      if (pumpAt !== undefined && !this.shootPumpSfxFired && this.shootAnimTime >= pumpAt) {
+        this.shootPumpSfxFired = true;
+        this.eventBus.emit('audio:play', { id: 'reload_bolt_rack', volume: 0.88, pitch: 0.94 });
+      }
+      if (this.shootAnimTime >= this.shootAnimDuration) {
+        this.shootAnimTime = 0;
+        this.shootAnimDuration = 0;
+      }
+    }
+
+    // 3. Weapon-specific melee timeline (impact frame + USP45 iconic MeleeFlip @ 0.533s)
+    if (this.isMeleeActive()) {
+      this.meleeElapsed += safeDt;
+      if (!this.meleeHitExecuted && this.meleeElapsed >= this.meleeImpactTime) {
         this.meleeHitExecuted = true;
         this.executeMeleeHitCheck();
       }
-      this.meleeTimer = Math.max(0, this.meleeTimer - safeDt);
+      if (
+        this.meleeFlipTime !== undefined &&
+        !this.meleeFlipExecuted &&
+        this.meleeElapsed >= this.meleeFlipTime
+      ) {
+        this.meleeFlipExecuted = true;
+        this.eventBus.emit('audio:play', { id: 'weapon_switch', volume: 0.45, pitch: 1.28 });
+      }
+      if (this.meleeElapsed >= this.meleeDuration) {
+        this.meleeElapsed = 0;
+        this.meleeDuration = 0;
+      }
     }
 
-    // Spread bloom recovery
+    // 4. Spread bloom recovery
     if (this.timeSinceLastShot >= WEAPON_GLOBAL_TUNING.spreadRecoveryDelaySec) {
       this.spreadBloom = Math.max(
         0,
@@ -982,16 +1269,19 @@ export class WeaponManager implements IWeaponSubsystem {
       );
     }
 
-    // True Iron-Sight / Optic ADS interpolation (0 -> 1 in 0.16s, cancels sprint immediately!)
+    // 5. True Iron-Sight / Optic ADS interpolation (uses weapon ROM adsTransitionSec)
     const def = getWeaponDef(this.activeWeaponId);
     const adsWanted =
       adsHeld &&
       this.activeWeaponId !== 'ase' &&
       !this.isReloading &&
-      this.switchTimer <= 0 &&
-      this.meleeTimer <= 0;
+      !this.isHolstering() &&
+      !this.isDrawBlockingAction() &&
+      !this.isMeleeActive();
 
     if (adsWanted && !this.wasAdsWanted) {
+      // Entering ADS crisply cancels trailing draw animation & sprint
+      if (this.isDrawing()) this.drawElapsed = this.drawDuration;
       if (this.player.getSprintProgress() > 0.15) {
         this.player.cancelSprint(0.2);
       }
@@ -1001,12 +1291,9 @@ export class WeaponManager implements IWeaponSubsystem {
     }
     this.wasAdsWanted = adsWanted;
 
+    const adsEnterSec = def.romTimings.adsTransitionSec || WEAPON_GLOBAL_TUNING.adsEnterSec;
     if (adsWanted) {
-      this.adsRawProgress = clamp(
-        this.adsRawProgress + safeDt / WEAPON_GLOBAL_TUNING.adsEnterSec,
-        0,
-        1
-      );
+      this.adsRawProgress = clamp(this.adsRawProgress + safeDt / adsEnterSec, 0, 1);
     } else {
       this.adsRawProgress = clamp(
         this.adsRawProgress - safeDt / WEAPON_GLOBAL_TUNING.adsExitSec,
@@ -1019,17 +1306,17 @@ export class WeaponManager implements IWeaponSubsystem {
     this.player.setAdsActive(adsWanted);
     this.player.aim.setAdsProgress(this.adsProgress, def.adsFov);
 
-    // ASE scanner update
+    // 6. ASE scanner update
     this.ase.update(safeDt, this.activeWeaponId === 'ase' && fireHeld);
 
-    // Firearm logic (reload, sprint-to-fire, burst, trigger)
+    // 7. Firearm logic (magazine & shell-by-shell reload, burst, trigger)
     if (this.activeWeaponId !== 'ase') {
       this.updateFirearmLogic(safeDt, def, fireHeld, fireJustPressed);
     }
 
     this.mouseFireJustPressed = false;
 
-    // Animate first-person viewmodel
+    // 8. Drive 30fps Quantum3 bone curve viewmodel + procedural CoD feel
     this.updateViewmodelTransform(safeDt);
   }
 
@@ -1051,10 +1338,13 @@ export class WeaponManager implements IWeaponSubsystem {
     } else if (this.player.getMovementSpeedRatio() > 0.15) {
       stanceMult = WEAPON_GLOBAL_TUNING.moveSpreadMultiplier;
     }
-    // ADS significantly dampens movement spread penalty for crisp CoD ads accuracy
     const effectiveStanceMult = 1 + (stanceMult - 1) * (1 - this.adsProgress * 0.75);
 
-    return clamp(base * effectiveStanceMult + this.spreadBloom * (1 - this.adsProgress * 0.45), 0, def.maxSpread);
+    return clamp(
+      base * effectiveStanceMult + this.spreadBloom * (1 - this.adsProgress * 0.45),
+      0,
+      def.maxSpread
+    );
   }
 
   private updateFirearmLogic(
@@ -1074,29 +1364,31 @@ export class WeaponManager implements IWeaponSubsystem {
       }
     }
 
+    // Active reload handling
     if (this.isReloading) {
-      if (def.shellReloadInterruptible && fireJustPressed && entry.ammoInMag > 0) {
-        this.cancelReload();
-      } else {
-        this.reloadElapsed += dt;
-        this.updateReloadStages();
-        if (this.reloadElapsed >= this.reloadDuration) {
-          this.completeReload();
-        }
+      if (this.shellReloadStage !== 'none') {
+        this.updateShellByShellReload(dt, def, entry, fireJustPressed);
         return;
       }
+
+      this.reloadElapsed += dt;
+      this.processMagazineReloadEvents(def);
+      if (this.reloadElapsed >= this.reloadDuration) {
+        this.completeMagazineReload();
+      }
+      return;
     }
 
-    if (this.switchTimer > 0 || this.meleeTimer > 0) return;
+    if (this.isHolstering() || this.isDrawBlockingAction() || this.isMeleeActive()) return;
 
-    // Active 3-round SCAR burst
+    // Active 3-round SCAR burst (0.075s intra-burst interval per ROM spec)
     if (this.burstRemaining > 0) {
       if (fireJustPressed && this.fireCooldown <= 0.08) {
         this.burstBuffered = true;
       }
       if (this.fireCooldown <= 0) {
         if (entry.ammoInMag > 0) {
-          this.fireSingleRound(def, entry);
+          this.fireSingleRound(def, entry, true);
           this.burstRemaining -= 1;
           if (this.burstRemaining <= 0) {
             this.fireCooldown = def.burstDelaySec ?? 0.24;
@@ -1121,7 +1413,12 @@ export class WeaponManager implements IWeaponSubsystem {
 
     if (!wantsFire) return;
 
-    // Fast CoD sprint-to-fire transition (0.14s) when firing out of tactical sprint
+    // Firing cancels trailing draw animation crisply once past drawCancelAfterSec
+    if (this.isDrawing()) {
+      this.drawElapsed = this.drawDuration;
+    }
+
+    // Fast CoD sprint-to-fire transition (0.14s)
     const sprintProg = this.player.getSprintProgress();
     if (sprintProg > 0.25 && this.sprintToFireTimer <= 0) {
       this.player.cancelSprint(0.24);
@@ -1149,13 +1446,13 @@ export class WeaponManager implements IWeaponSubsystem {
 
     if (def.fireMode === 'burst') {
       const burstSize = def.burstCount ?? 3;
-      this.fireSingleRound(def, entry);
+      this.fireSingleRound(def, entry, true);
       this.burstRemaining = Math.max(0, Math.min(burstSize - 1, entry.ammoInMag));
       if (this.burstRemaining === 0) {
         this.fireCooldown = def.burstDelaySec ?? 0.24;
       }
     } else {
-      this.fireSingleRound(def, entry);
+      this.fireSingleRound(def, entry, false);
     }
   }
 
@@ -1167,12 +1464,24 @@ export class WeaponManager implements IWeaponSubsystem {
     }
   }
 
-  private fireSingleRound(def: ExtendedWeaponDef, entry: WeaponInventoryEntry): void {
+  private fireSingleRound(
+    def: ExtendedWeaponDef,
+    entry: WeaponInventoryEntry,
+    isBurstRound: boolean
+  ): void {
     entry.ammoInMag -= 1;
-    this.fireCooldown = 60 / Math.max(1, def.rpm);
+    this.fireCooldown =
+      isBurstRound && def.burstIntervalSec
+        ? def.burstIntervalSec
+        : 60 / Math.max(1, def.rpm);
     this.timeSinceLastShot = 0;
     this.emptyAutoReloadTimer = -1;
     this.player.cancelSprint(0.22);
+
+    // Start 1-to-1 ROM shoot clip timeline
+    this.shootAnimTime = 0;
+    this.shootAnimDuration = def.romTimings.shootClipSec;
+    this.shootPumpSfxFired = false;
 
     const spread = this.computeCurrentSpread();
     const aimRay = this.player.aim.getAimRay(def.range);
@@ -1186,7 +1495,9 @@ export class WeaponManager implements IWeaponSubsystem {
     this.spreadBloom = Math.min(def.maxSpread, this.spreadBloom + def.spreadPerShot);
 
     const recoilMult =
-      1 - (1 - WEAPON_GLOBAL_TUNING.adsRecoilMultiplier) * Math.max(this.adsProgress, this.player.isCrouching() ? 0.8 : 0);
+      1 -
+      (1 - WEAPON_GLOBAL_TUNING.adsRecoilMultiplier) *
+        Math.max(this.adsProgress, this.player.isCrouching() ? 0.8 : 0);
     const pitchKick = def.recoilPitch * recoilMult;
     const yawKick = (Math.random() * 2 - 1) * def.recoilYaw * recoilMult;
     this.player.aim.addRecoil(pitchKick, yawKick);
@@ -1213,7 +1524,7 @@ export class WeaponManager implements IWeaponSubsystem {
       intensity: def.id === 'shotgun' ? 1.3 : 0.75,
     });
 
-    // Brass / Shotgun shell ejection from ejectPortNode
+    // Brass / Shotgun shell ejection from ejectPortNode (VfxManager plays floor-bounce shell_casing audio)
     if (def.ejectsShells) {
       const ejectPos = this.getActiveEjectPortWorldPosition(muzzleWorldPos);
       const camRight = this.camera.getDirection(Vector3.Right()).normalize();
@@ -1267,7 +1578,6 @@ export class WeaponManager implements IWeaponSubsystem {
       ejectNode.computeWorldMatrix(true);
       return fromVector3(ejectNode.getAbsolutePosition());
     }
-    // Receiver-right offset behind muzzle
     const camRight = this.camera.getDirection(Vector3.Right()).normalize();
     const camForward = this.camera.getDirection(Vector3.Forward()).normalize();
     return {
@@ -1278,8 +1588,89 @@ export class WeaponManager implements IWeaponSubsystem {
   }
 
   // --------------------------------------------------------------------------
-  // First-Person Viewmodel Rig & Procedural Fallback Builder
+  // Authoritative Quantum3 Clip Selector & Viewmodel Driver
   // --------------------------------------------------------------------------
+
+  public getCurrentAnimClip(): {
+    animClip: WeaponAnimClip;
+    animTime: number;
+    animDuration: number;
+  } {
+    return this.resolveCurrentAnimClip();
+  }
+
+  private resolveCurrentAnimClip(): {
+    animClip: WeaponAnimClip;
+    animTime: number;
+    animDuration: number;
+  } {
+    if (this.isHolstering()) {
+      return {
+        animClip: 'holster',
+        animTime: this.holsterElapsed,
+        animDuration: Math.max(0.05, this.holsterDuration),
+      };
+    }
+
+    if (this.isDrawing()) {
+      return {
+        animClip: 'draw',
+        animTime: this.drawElapsed,
+        animDuration: Math.max(0.05, this.drawDuration),
+      };
+    }
+
+    if (this.isMeleeActive()) {
+      return {
+        animClip: 'melee',
+        animTime: this.meleeElapsed,
+        animDuration: Math.max(0.05, this.meleeDuration),
+      };
+    }
+
+    if (this.isReloading) {
+      if (this.shellReloadStage === 'start') {
+        return {
+          animClip: 'reload_start',
+          animTime: this.shellStageElapsed,
+          animDuration: Math.max(0.05, this.shellStageDuration),
+        };
+      }
+      if (this.shellReloadStage === 'shell') {
+        return {
+          animClip: 'reload_shell',
+          animTime: this.shellStageElapsed,
+          animDuration: Math.max(0.05, this.shellStageDuration),
+        };
+      }
+      if (this.shellReloadStage === 'end') {
+        return {
+          animClip: 'reload_end',
+          animTime: this.shellStageElapsed,
+          animDuration: Math.max(0.05, this.shellStageDuration),
+        };
+      }
+      return {
+        animClip: 'reload',
+        animTime: this.reloadElapsed,
+        animDuration: Math.max(0.05, this.reloadDuration),
+      };
+    }
+
+    if (this.shootAnimDuration > 0 && this.shootAnimTime < this.shootAnimDuration) {
+      return {
+        animClip: 'shoot',
+        animTime: this.shootAnimTime,
+        animDuration: this.shootAnimDuration,
+      };
+    }
+
+    return {
+      animClip: 'idle',
+      animTime: this.idleAnimTime,
+      animDuration: 2.0,
+    };
+  }
 
   private updateViewmodelTransform(dt: number): void {
     const adsAlpha = this.adsProgress;
@@ -1288,17 +1679,22 @@ export class WeaponManager implements IWeaponSubsystem {
     const strafeTilt = this.player.getStrafeInput();
     const landingJolt = this.player.getLandingJolt();
     const activeVm = this.viewmodels.get(this.activeWeaponId);
+    const clipState = this.resolveCurrentAnimClip();
 
-    // Switch dip
+    // Smooth holster/draw envelope on anchor (subtle when external handle drives full Quantum3 draw/holster)
     let switchDropY = 0;
     let switchPitch = 0;
-    if (this.switchTimer > 0 && this.switchDuration > 0) {
-      const t = this.switchTimer / this.switchDuration;
-      switchDropY = -0.22 * t * t;
-      switchPitch = 0.45 * t;
+    if (this.isHolstering()) {
+      const t = clamp(this.holsterElapsed / Math.max(0.05, this.holsterDuration), 0, 1);
+      switchDropY = -0.18 * t * t;
+      switchPitch = 0.35 * t;
+    } else if (this.isDrawing()) {
+      const t = 1 - clamp(this.drawElapsed / Math.max(0.05, this.drawDuration), 0, 1);
+      switchDropY = -0.14 * t * t;
+      switchPitch = 0.28 * t;
     }
 
-    // Mouse/Gamepad look lag sway
+    // Look lag sway
     const lookDelta = this.player.aim.getLookDelta();
     const swayAtten = 1 - adsAlpha * 0.86;
     const targetSwayX = clamp(-lookDelta.x * 0.00055, -0.032, 0.032) * swayAtten;
@@ -1307,14 +1703,13 @@ export class WeaponManager implements IWeaponSubsystem {
     this.swayX += (targetSwayX - this.swayX) * swayLerp;
     this.swayY += (targetSwayY - this.swayY) * swayLerp;
 
-    // Landing weapon jolt dip
     const joltDipY = -landingJolt * 0.028 * (1 - adsAlpha * 0.7);
 
-    // Delegate articulated animation to @assets-vfx WeaponViewmodelHandle
+    // Delegate 1-to-1 Quantum3 bone curves + articulated rig to @assets-vfx WeaponModels
     if (activeVm?.handle) {
-      this.viewmodelAnchor.position.set(0, switchDropY + joltDipY, 0);
+      this.viewmodelAnchor.position.set(0, switchDropY * 0.35 + joltDipY, 0);
       this.viewmodelAnchor.rotation.set(
-        switchPitch + landingJolt * 0.05 * (1 - adsAlpha * 0.7),
+        switchPitch * 0.35 + landingJolt * 0.05 * (1 - adsAlpha * 0.7),
         0,
         -strafeTilt * 0.035 * (1 - adsAlpha * 0.85)
       );
@@ -1336,26 +1731,27 @@ export class WeaponManager implements IWeaponSubsystem {
         moveSpeedRatio: speedRatio,
         swayX: -lookDelta.x * 0.05,
         swayY: lookDelta.y * 0.05,
-        reloadProgress: this.isReloading
-          ? clamp(this.reloadElapsed / Math.max(0.01, this.reloadDuration), 0, 1)
-          : 0,
+        reloadProgress: this.computeNormalizedReloadProgress(),
         reloadPhase: this.isReloading ? this.reloadPhase : 'none',
         strafeTilt,
         landingJolt,
         aseScanIntensity: aseIntensity,
+        animClip: clipState.animClip,
+        animTime: clipState.animTime,
+        animDuration: clipState.animDuration,
       };
       activeVm.handle.update(dt, animState);
       return;
     }
 
-    // Fallback procedural CoD viewmodel animation
+    // Fallback procedural viewmodel animation (when instantiated without AssetRegistry)
     if (speedRatio > 0.05) {
       this.bobTime += dt * (9.2 + sprintProg * 4.5);
     }
     const walkX = Math.cos(this.bobTime) * (0.014 + sprintProg * 0.012) * speedRatio * swayAtten;
     const walkY = Math.abs(Math.sin(this.bobTime)) * -(0.013 + sprintProg * 0.01) * speedRatio * swayAtten;
-    const idleX = Math.cos(performance.now() * 0.0014) * 0.0022 * swayAtten;
-    const idleY = Math.sin(performance.now() * 0.0028) * 0.0028 * swayAtten;
+    const idleX = Math.cos(this.idleAnimTime * 1.4) * 0.0022 * swayAtten;
+    const idleY = Math.sin(this.idleAnimTime * 2.8) * 0.0028 * swayAtten;
 
     const recoilDecay = Math.exp(-16 * dt);
     this.viewRecoilZ *= recoilDecay;
@@ -1366,67 +1762,52 @@ export class WeaponManager implements IWeaponSubsystem {
         ? VIEWMODEL_ASE_OFFSET.clone()
         : Vector3.Lerp(VIEWMODEL_HIP_OFFSET, VIEWMODEL_ADS_OFFSET, adsAlpha);
 
-    // Multi-stage reload motion (mag_out -> mag_in -> bolt_rack)
     let reloadDropY = 0;
     let reloadRoll = 0;
     let reloadPitch = 0;
     let reloadZ = 0;
-    if (this.isReloading && this.reloadDuration > 0) {
-      const p = clamp(this.reloadElapsed / this.reloadDuration, 0, 1);
-      if (p < 0.45) {
-        const t = easeOutCubic(p / 0.45);
-        reloadDropY = -0.11 * t;
-        reloadRoll = 0.56 * t;
-        reloadPitch = 0.28 * t;
-      } else if (p < 0.78) {
-        const t = (p - 0.45) / 0.33;
-        const slam = Math.sin(t * Math.PI) * 0.04;
-        reloadDropY = -0.11 + 0.03 * t + slam;
-        reloadRoll = 0.56 * (1 - t * 0.35);
-        reloadPitch = 0.28 - 0.08 * t;
-      } else {
-        const t = (p - 0.78) / 0.22;
-        const rack = Math.sin(t * Math.PI);
-        reloadDropY = -0.08 * (1 - t);
-        reloadRoll = 0.36 * (1 - t);
-        reloadPitch = 0.2 * (1 - t) - rack * 0.1;
-        reloadZ = -rack * 0.045;
+    if (this.isReloading) {
+      const p = this.computeNormalizedReloadProgress();
+      const env = Math.sin(p * Math.PI);
+      reloadDropY = -0.11 * env;
+      reloadRoll = 0.52 * env;
+      reloadPitch = 0.26 * env;
+      if (this.reloadPhase === 'bolt_rack') {
+        reloadZ = -0.04;
       }
     }
 
-    // Melee lunge arc
     let meleeZ = 0;
     let meleeX = 0;
     let meleeYaw = 0;
     let meleePitch = 0;
-    if (this.meleeTimer > 0) {
-      const total =
-        MELEE_TUNING.windupSec + MELEE_TUNING.activeWindowSec + MELEE_TUNING.recoverySec;
-      const elapsed = total - this.meleeTimer;
-      if (elapsed < MELEE_TUNING.windupSec) {
-        const t = elapsed / MELEE_TUNING.windupSec;
-        meleeZ = -0.08 * t;
-        meleeX = 0.08 * t;
-      } else if (elapsed < MELEE_TUNING.windupSec + MELEE_TUNING.activeWindowSec) {
-        const t = (elapsed - MELEE_TUNING.windupSec) / MELEE_TUNING.activeWindowSec;
-        meleeZ = -0.08 + 0.34 * t;
-        meleeX = 0.08 - 0.28 * t;
-        meleeYaw = -0.65 * t;
-        meleePitch = 0.18 * t;
+    if (this.isMeleeActive()) {
+      const t = clamp(this.meleeElapsed / Math.max(0.05, this.meleeDuration), 0, 1);
+      const impactFrac = clamp(this.meleeImpactTime / Math.max(0.05, this.meleeDuration), 0.1, 0.35);
+      if (t < impactFrac) {
+        const s = t / impactFrac;
+        meleeZ = 0.28 * s;
+        meleeX = -0.22 * s;
+        meleeYaw = -0.65 * s;
       } else {
-        const t =
-          (elapsed - MELEE_TUNING.windupSec - MELEE_TUNING.activeWindowSec) /
-          MELEE_TUNING.recoverySec;
-        const ease = 1 - t;
-        meleeZ = 0.26 * ease;
-        meleeX = -0.2 * ease;
-        meleeYaw = -0.65 * ease;
-        meleePitch = 0.18 * ease;
+        const s = 1 - (t - impactFrac) / (1 - impactFrac);
+        meleeZ = 0.28 * s;
+        meleeX = -0.22 * s;
+        meleeYaw = -0.65 * s;
+        // USP45 iconic pistol flip twirl after impact
+        if (this.meleeFlipTime !== undefined && this.meleeElapsed >= this.meleeFlipTime) {
+          const flipT = clamp(
+            (this.meleeElapsed - this.meleeFlipTime) /
+              Math.max(0.15, this.meleeDuration - this.meleeFlipTime),
+            0,
+            1
+          );
+          meleePitch = Math.PI * 2 * flipT;
+        }
       }
     }
 
-    // CoD tactical sprint diagonal chest tuck
-    const sprintFactor = !this.isReloading && this.meleeTimer <= 0 ? sprintProg * (1 - adsAlpha) : 0;
+    const sprintFactor = !this.isReloading && !this.isMeleeActive() ? sprintProg * (1 - adsAlpha) : 0;
 
     this.viewmodelAnchor.position.set(
       targetPos.x + walkX + idleX + this.swayX + meleeX - sprintFactor * 0.09,
@@ -1524,7 +1905,6 @@ export class WeaponManager implements IWeaponSubsystem {
     const gunmetal = this.makeMat(`vm_gunmetal_${id}`, new Color3(0.14, 0.16, 0.19), 0.78, 0.34);
     const polymer = this.makeMat(`vm_polymer_${id}`, new Color3(0.08, 0.09, 0.11), 0.18, 0.62);
     const chrome = this.makeMat(`vm_chrome_${id}`, new Color3(0.55, 0.58, 0.62), 0.88, 0.22);
-    const tan = this.makeMat(`vm_tan_${id}`, new Color3(0.56, 0.49, 0.36), 0.22, 0.55);
     const cyanGlow = this.makeMat(
       `vm_cyan_${id}`,
       new Color3(0.15, 0.8, 1.0),
@@ -1576,77 +1956,18 @@ export class WeaponManager implements IWeaponSubsystem {
       return { root, muzzle, ejectPort, aseOrb: orbRoot, aseRings: [ring1, ring2] };
     }
 
-    if (id === 'usp45') {
-      const slide = MeshBuilder.CreateBox('uspSlide', { width: 0.042, height: 0.044, depth: 0.25 }, this.scene);
-      slide.position.set(0, 0.03, 0.06);
-      slide.material = chrome;
-      slide.parent = root;
+    const receiver = MeshBuilder.CreateBox(`${id}Body`, { width: 0.056, height: 0.068, depth: 0.36 }, this.scene);
+    receiver.position.set(0, 0.015, 0.1);
+    receiver.material = id === 'usp45' ? chrome : gunmetal;
+    receiver.parent = root;
 
-      const frame = MeshBuilder.CreateBox('uspFrame', { width: 0.038, height: 0.032, depth: 0.23 }, this.scene);
-      frame.position.set(0, -0.004, 0.05);
-      frame.material = polymer;
-      frame.parent = root;
+    const barrel = MeshBuilder.CreateCylinder(`${id}Barrel`, { height: 0.22, diameter: 0.024 }, this.scene);
+    barrel.rotation.x = Math.PI * 0.5;
+    barrel.position.set(0, 0.026, 0.36);
+    barrel.material = chrome;
+    barrel.parent = root;
 
-      const grip = MeshBuilder.CreateBox('uspGrip', { width: 0.036, height: 0.12, depth: 0.055 }, this.scene);
-      grip.position.set(0, -0.068, -0.035);
-      grip.rotation.x = 0.24;
-      grip.material = polymer;
-      grip.parent = root;
-
-      muzzle.position.set(0, 0.03, 0.2);
-    } else if (id === 'mp5') {
-      const body = MeshBuilder.CreateBox('mp5Body', { width: 0.054, height: 0.072, depth: 0.34 }, this.scene);
-      body.position.set(0, 0.02, 0.08);
-      body.material = gunmetal;
-      body.parent = root;
-
-      const barrel = MeshBuilder.CreateCylinder('mp5Barrel', { height: 0.14, diameter: 0.024 }, this.scene);
-      barrel.rotation.x = Math.PI * 0.5;
-      barrel.position.set(0, 0.024, 0.3);
-      barrel.material = chrome;
-      barrel.parent = root;
-
-      const mag = MeshBuilder.CreateBox('mp5Mag', { width: 0.028, height: 0.16, depth: 0.04 }, this.scene);
-      mag.position.set(0, -0.085, 0.14);
-      mag.rotation.x = -0.18;
-      mag.material = polymer;
-      mag.parent = root;
-
-      muzzle.position.set(0, 0.024, 0.38);
-    } else if (id === 'scar') {
-      const upper = MeshBuilder.CreateBox('scarUpper', { width: 0.06, height: 0.082, depth: 0.44 }, this.scene);
-      upper.position.set(0, 0.02, 0.12);
-      upper.material = tan;
-      upper.parent = root;
-
-      const barrel = MeshBuilder.CreateCylinder('scarBarrel', { height: 0.2, diameter: 0.022 }, this.scene);
-      barrel.rotation.x = Math.PI * 0.5;
-      barrel.position.set(0, 0.025, 0.42);
-      barrel.material = gunmetal;
-      barrel.parent = root;
-
-      const scope = MeshBuilder.CreateCylinder('scarScope', { height: 0.15, diameter: 0.036 }, this.scene);
-      scope.rotation.x = Math.PI * 0.5;
-      scope.position.set(0, 0.084, 0.1);
-      scope.material = gunmetal;
-      scope.parent = root;
-
-      muzzle.position.set(0, 0.025, 0.53);
-    } else {
-      const receiver = MeshBuilder.CreateBox(`${id}Body`, { width: 0.06, height: 0.075, depth: 0.4 }, this.scene);
-      receiver.position.set(0, 0.015, 0.1);
-      receiver.material = gunmetal;
-      receiver.parent = root;
-
-      const barrel = MeshBuilder.CreateCylinder(`${id}Barrel`, { height: 0.28, diameter: 0.028 }, this.scene);
-      barrel.rotation.x = Math.PI * 0.5;
-      barrel.position.set(0, 0.03, 0.42);
-      barrel.material = chrome;
-      barrel.parent = root;
-
-      muzzle.position.set(0, 0.03, 0.56);
-    }
-
+    muzzle.position.set(0, 0.026, 0.48);
     this.prepareViewmodelHierarchy(root);
     return { root, muzzle, ejectPort };
   }

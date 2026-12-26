@@ -45,3 +45,5 @@ research/video/segments/
 research/video/metadata.json
 research/ui-reference/rom-ui/
 research/ui-reference/*.png
+research/rom/weapons/refs/
+research/spec/weapon-refs/

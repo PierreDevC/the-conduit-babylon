@@ -8,7 +8,13 @@ export {
   WEAPON_GLOBAL_TUNING,
   getWeaponDef,
 } from './WeaponDefs';
-export type { ExtendedWeaponDef, ReloadPhase } from './WeaponDefs';
+export type {
+  ExtendedWeaponDef,
+  ReloadAudioEvent,
+  ReloadPhase,
+  RomWeaponTimings,
+  WeaponAnimClip,
+} from './WeaponDefs';
 export { Ballistics, inferSurfaceType, resolveMeshMetadata } from './Ballistics';
 export type { ShotHitResult } from './Ballistics';
 export { GrenadeSystem } from './GrenadeSystem';

@@ -7,6 +7,16 @@ export {
 } from './ProceduralTextures';
 
 export {
+  WeaponAnimPlayer,
+  defaultWeaponAnimPlayer,
+  sampleWeaponClip,
+  type BoneSample,
+  type RomClipEvent,
+  type WeaponAnimClipName,
+  type WeaponClipSample,
+} from './WeaponAnimPlayer';
+
+export {
   createWeaponViewmodel,
   registerWeaponViewmodelFactories,
   type ReloadPhase,
