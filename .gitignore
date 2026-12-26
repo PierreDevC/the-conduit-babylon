@@ -1,0 +1,42 @@
+# Dependencies & build
+node_modules/
+dist/
+.wrangler/
+.vite/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+.env
+.env.*
+
+# Large copyrighted Wii ROMs & binary dumps (NEVER commit to GitHub)
+research/rom/*.gcz
+research/rom/*.iso
+research/rom/*.wbfs
+research/rom/*.nkit*
+research/rom/*.bin
+research/rom/*.dol
+research/rom/*.rvz
+research/rom/*.wia
+research/rom/unpacked/
+research/rom/extracted_disc/
+research/rom/tools/
+*.gcz
+*.iso
+*.wbfs
+*.nkit*
+*.rvz
+public/assets/extracted/
+
+# Large video files & extracted frames
+*.mp4
+*.webm
+*.mkv
+*.mov
+*.avi
+*.m4a
+*.wav
+research/video/frames/
