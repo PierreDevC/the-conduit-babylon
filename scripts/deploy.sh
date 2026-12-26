@@ -26,6 +26,11 @@ echo "==> 2. Running TypeScript check and Vite production build..."
 npm run typecheck
 npm run build
 
+if [[ -d "dist/assets/extracted" ]]; then
+  echo "==> 2b. Stripping local-only dist/assets/extracted/ before public deployment..."
+  rm -rf dist/assets/extracted
+fi
+
 if [[ ! -f "dist/index.html" ]]; then
   echo "ERROR: Build output missing dist/index.html" >&2
   exit 1

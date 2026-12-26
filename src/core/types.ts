@@ -596,6 +596,7 @@ export interface IPlayerSubsystem extends IGameSubsystem {
   getReticleNormalized(): { x: number; y: number };
   setEnabled(enabled: boolean): void;
   applyDamage?(amount: number, sourcePosition?: Vec3): void;
+  takeDamage?(amount: number, sourcePosition?: Vec3): void;
   applyScreenShake?(intensity: number, durationSec: number): void;
 }
 

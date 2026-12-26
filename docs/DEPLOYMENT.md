@@ -18,7 +18,7 @@ Deployment is configured in [`wrangler.jsonc`](../wrangler.jsonc):
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "the-conduit-babylon",
-  "compatibility_date": "2026-04-01",
+  "compatibility_date": "2025-09-01",
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"
@@ -83,7 +83,7 @@ If unauthenticated, sign in with `npx wrangler login` or export `CLOUDFLARE_API_
 
 The script automatically:
 1. Confirms no prohibited ROM/video binaries are tracked in Git.
-2. Runs `npm run typecheck` and `npm run build`.
+2. Runs `npm run typecheck` and `npm run build`, then strips any local-only `dist/assets/extracted/` directory so copyrighted Wii ROM assets are never uploaded to public Cloudflare Workers.
 3. Verifies Cloudflare authentication via `npx wrangler whoami`.
 4. Runs `npx wrangler deploy`.
 5. Sends an HTTP request to the deployed `*.workers.dev` URL and verifies HTTP `200`.

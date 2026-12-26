@@ -40,3 +40,6 @@ public/assets/extracted/
 *.m4a
 *.wav
 research/video/frames/
+research/video/sheets/
+research/video/segments/
+research/video/metadata.json

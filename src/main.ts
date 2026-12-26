@@ -17,8 +17,10 @@ function bootstrap(): void {
   const engine = new GameEngine({
     canvas,
     uiRoot,
-    enableStubPreview: true,
+    enableStubPreview: false,
   });
+
+  engine.loadFullMission();
 
   window.__CONDUIT_ENGINE__ = engine;
   engine.start();

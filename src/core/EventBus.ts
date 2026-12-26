@@ -73,7 +73,7 @@ export interface GameEventMap {
   'combat:damage_player': {
     amount: number;
     sourcePosition?: Vec3;
-    source?: 'enemy' | 'explosion' | 'hazard';
+    source?: 'enemy' | 'bullet' | 'melee' | 'explosion' | 'hazard';
   };
   'combat:damage_enemy': {
     enemyId: string;

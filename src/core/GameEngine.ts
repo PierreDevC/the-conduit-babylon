@@ -12,6 +12,14 @@ import {
   UniversalCamera,
   Vector3,
 } from '@babylonjs/core';
+import { AudioManager } from '../audio';
+import { EnemyManager } from '../enemies';
+import { buildAirportLevel } from '../level';
+import { MissionDirector } from '../mission';
+import { PlayerController } from '../player';
+import { UIManager } from '../ui';
+import { VfxManager } from '../vfx';
+import { WeaponManager } from '../weapons';
 import { AssetRegistry } from './AssetRegistry';
 import { EventBus } from './EventBus';
 import {
@@ -47,7 +55,7 @@ export class GameEngine {
 
   private modules: EngineModules = {};
   private stubRoot: TransformNode | null = null;
-  private stubOrbAngle = 0;
+  private menuCameraTime = 0;
   private running = false;
   private hudEmitAccum = 0;
   private lastTimestamp = 0;
@@ -79,13 +87,17 @@ export class GameEngine {
 
     // Subtle Quantum3 airport depth fog
     this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogDensity = 0.0085;
+    this.scene.fogDensity = 0.0065;
     this.scene.fogColor = new Color3(0.04, 0.065, 0.1);
+
+    // Clear depth (not stencil) for renderingGroupId 1 (FPS viewmodels) and 2 (ASE X-ray beacons)
+    this.scene.setRenderingAutoClearDepthStencil(1, true, true, false);
+    this.scene.setRenderingAutoClearDepthStencil(2, true, true, false);
 
     this.assets = new AssetRegistry(this.scene);
 
     // Player FPS Camera
-    this.camera = new UniversalCamera('playerCamera', new Vector3(0, 1.72, -6), this.scene);
+    this.camera = new UniversalCamera('playerCamera', new Vector3(0, 1.72, -4.5), this.scene);
     this.camera.minZ = 0.08;
     this.camera.maxZ = 420;
     this.camera.fov = (this.state.settings.fov * Math.PI) / 180;
@@ -114,9 +126,104 @@ export class GameEngine {
 
     this.bindCoreEventHandlers();
 
-    if (options.enableStubPreview !== false) {
+    if (options.enableStubPreview) {
       this.buildStubPreview();
     }
+  }
+
+  // --------------------------------------------------------------------------
+  // Full Mission Bootstrap (Wires all real subsystems cleanly)
+  // --------------------------------------------------------------------------
+
+  public loadFullMission(): void {
+    // 1. Level architecture, PBR materials, lighting, triggers, doors, canisters, Metro train
+    const level = buildAirportLevel(this.scene, this.assets, this.eventBus);
+
+    // 2. Combat VFX & ASE X-ray overlay
+    const vfx = new VfxManager(this.scene, this.eventBus);
+
+    // 3. Procedural Web Audio synthesizer & dynamic score
+    const audio = new AudioManager({
+      eventBus: this.eventBus,
+      initialSettings: this.state.settings,
+      enableExtractedAudio: false,
+    });
+
+    // 4. FPS Player controller, dual PC/Wii aiming, and health
+    const player = new PlayerController({
+      scene: this.scene,
+      camera: this.camera,
+      canvas: this.canvas,
+      eventBus: this.eventBus,
+      settings: this.state.settings,
+      levelData: level,
+    });
+    player.setEnabled(false);
+
+    // 5. Weapons, Ballistics, Frag Grenades, and All-Seeing Eye scanner
+    const weapons = new WeaponManager({
+      scene: this.scene,
+      camera: this.camera,
+      eventBus: this.eventBus,
+      player,
+      assets: this.assets,
+      levelData: level,
+      startingWeapons: ['usp45', 'mp5'],
+    });
+    weapons.setEnabled(false);
+
+    // 6. Tactical Enemy AI (Trust Agents, Balcony Snipers, Rappel Squad)
+    const enemies = new EnemyManager({
+      scene: this.scene,
+      eventBus: this.eventBus,
+      assets: this.assets,
+      level,
+      getPlayerPosition: () => player.getPosition(),
+      getPlayerYaw: () => player.getYaw(),
+      getPlayerHealth: () => player.getHealth(),
+      getPlayerMaxHealth: () => player.getMaxHealth(),
+    });
+
+    // 7. Mission Director (7-beat Reagan Airport -> Metro progression, objectives, radio, pickups)
+    const mission = new MissionDirector({
+      scene: this.scene,
+      eventBus: this.eventBus,
+      assets: this.assets,
+      level,
+      enemyManager: enemies,
+      getPlayerPosition: () => player.getPosition(),
+      getPlayerHealth: () => player.getHealth(),
+      getPlayerMaxHealth: () => player.getMaxHealth(),
+      getStats: () => this.state.stats,
+    });
+
+    // 8. Conduit Visor HUD, Radar, Subtitles, Menus & Live Settings
+    const ui = new UIManager({
+      uiRoot: this.uiRoot,
+      eventBus: this.eventBus,
+      initialSettings: this.state.settings,
+      onUpdateSettings: (partial) => this.updateSettings(partial),
+      onReturnToMenu: () => this.setPhase('menu'),
+    });
+
+    this.registerModules({
+      level,
+      vfx,
+      audio,
+      player,
+      weapons,
+      enemies,
+      mission,
+      ui,
+    });
+
+    // Place player cleanly at spawn (menu camera overrides framing until gameplay starts)
+    player.teleport(level.playerSpawn.position, level.playerSpawn.rotationY);
+    // Ensure depth-clear flags stay active after all subsystems initialize
+    this.scene.setRenderingAutoClearDepthStencil(1, true, true, false);
+    this.scene.setRenderingAutoClearDepthStencil(2, true, true, false);
+    this.updateMenuCamera(0);
+    this.eventBus.emit('audio:music_state', { mood: 'menu' });
   }
 
   // --------------------------------------------------------------------------
@@ -168,7 +275,6 @@ export class GameEngine {
   // --------------------------------------------------------------------------
 
   public registerModules(modules: EngineModules): void {
-    // If a real level is registered, tear down the placeholder preview room
     if (modules.level && this.stubRoot) {
       this.stubRoot.dispose(false, true);
       this.stubRoot = null;
@@ -214,7 +320,7 @@ export class GameEngine {
 
     if (next === 'menu') {
       this.eventBus.emit('audio:music_state', { mood: 'menu' });
-    } else if (next === 'playing' && previous === 'menu') {
+    } else if (next === 'playing' && (previous === 'menu' || previous === 'loading')) {
       this.eventBus.emit('audio:music_state', { mood: 'ambient' });
     } else if (next === 'victory') {
       this.eventBus.emit('audio:music_state', { mood: 'victory' });
@@ -242,7 +348,6 @@ export class GameEngine {
     this.state.pointerLocked = locked;
     this.eventBus.emit('game:pointer_lock_changed', { locked });
 
-    // If user pressed ESC while playing and exited pointer lock, pause cleanly
     if (!locked && this.state.phase === 'playing') {
       this.setPhase('paused');
     }
@@ -273,18 +378,27 @@ export class GameEngine {
     this.eventBus.on('game:start_requested', () => {
       this.modules.audio?.unlock?.();
       this.resetMissionState(false);
+      if (this.state.phase === 'playing') {
+        this.state.phase = 'loading';
+      }
       this.setPhase('playing');
     });
 
     this.eventBus.on('game:restart_requested', () => {
       this.modules.audio?.unlock?.();
       this.resetMissionState(false);
+      if (this.state.phase === 'playing') {
+        this.state.phase = 'loading';
+      }
       this.setPhase('playing');
     });
 
     this.eventBus.on('game:checkpoint_restart', () => {
       this.modules.audio?.unlock?.();
       this.resetMissionState(true);
+      if (this.state.phase === 'playing') {
+        this.state.phase = 'loading';
+      }
       this.setPhase('playing');
     });
 
@@ -369,6 +483,7 @@ export class GameEngine {
       this.modules.enemies?.reset?.();
       this.modules.mission?.reset?.();
       this.modules.vfx?.reset?.();
+      this.modules.ui?.reset?.();
     }
 
     const level = this.modules.level;
@@ -401,19 +516,32 @@ export class GameEngine {
     });
   }
 
-  private update(dt: number): void {
-    // Animate placeholder preview if real level hasn't been wired yet
+  private updateMenuCamera(dt: number): void {
+    this.menuCameraTime += dt;
     if (this.stubRoot) {
-      this.stubOrbAngle += dt * 1.1;
       const orb = this.scene.getMeshByName('stubAseOrb');
       if (orb) {
-        orb.rotation.y = this.stubOrbAngle;
-        orb.position.y = 1.65 + Math.sin(this.stubOrbAngle * 2.2) * 0.14;
+        orb.rotation.y = this.menuCameraTime * 1.1;
+        orb.position.y = 1.65 + Math.sin(this.menuCameraTime * 2.2) * 0.14;
       }
-      if (this.state.phase === 'menu') {
-        this.camera.position.x = Math.sin(this.stubOrbAngle * 0.25) * 1.4;
-        this.camera.setTarget(new Vector3(0, 1.5, 2));
-      }
+      this.camera.position.set(Math.sin(this.menuCameraTime * 0.25) * 1.4, 1.72, -6);
+      this.camera.setTarget(new Vector3(0, 1.5, 2));
+      return;
+    }
+
+    // Scenic Reagan National Airport Main Concourse ("National Hall") vista behind Title Screen
+    const t = this.menuCameraTime * 0.14;
+    this.camera.position.set(
+      Math.sin(t) * 5.8,
+      4.4 + Math.sin(t * 0.7) * 0.35,
+      74.5 + Math.cos(t) * 2.5
+    );
+    this.camera.setTarget(new Vector3(-1.0, 2.8, 102.0));
+  }
+
+  private update(dt: number): void {
+    if (this.state.phase === 'menu' || this.state.phase === 'briefing') {
+      this.updateMenuCamera(dt);
     }
 
     if (this.state.phase === 'playing') {
@@ -424,7 +552,6 @@ export class GameEngine {
       this.modules.mission?.update(dt);
       this.modules.vfx?.update(dt);
 
-      // Emit HUD snapshot at ~30Hz (or every frame if lightweight)
       this.hudEmitAccum += dt;
       if (this.hudEmitAccum >= 1 / 60) {
         this.hudEmitAccum = 0;
@@ -433,7 +560,6 @@ export class GameEngine {
         this.eventBus.emit('hud:snapshot', { snapshot });
       }
     } else {
-      // Keep VFX/UI animations alive during menu/pause if desired
       this.modules.vfx?.update(dt * 0.25);
     }
 
@@ -445,9 +571,9 @@ export class GameEngine {
     const weapon = this.modules.weapons?.getWeaponSnapshot() ?? {
       weaponId: 'usp45',
       weaponName: 'USP45',
-      ammoInMag: 12,
-      ammoReserve: 72,
-      magSize: 12,
+      ammoInMag: 18,
+      ammoReserve: 90,
+      magSize: 18,
       isReloading: false,
       reloadProgress: 0,
       isAds: false,
@@ -486,7 +612,7 @@ export class GameEngine {
       reloadProgress: weapon.reloadProgress,
       isAds: weapon.isAds,
       grenades: this.modules.weapons?.getGrenadeCount() ?? 3,
-      maxGrenades: this.modules.weapons?.getMaxGrenades() ?? 4,
+      maxGrenades: this.modules.weapons?.getMaxGrenades() ?? 5,
       crosshairSpread: weapon.crosshairSpread,
       reticleX: reticle.x,
       reticleY: reticle.y,
@@ -508,7 +634,7 @@ export class GameEngine {
   }
 
   // --------------------------------------------------------------------------
-  // Minimal Scaffold Preview (Removed automatically once AirportLevel loads)
+  // Minimal Fallback Preview (Only used if enableStubPreview = true)
   // --------------------------------------------------------------------------
 
   private buildStubPreview(): void {
