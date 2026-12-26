@@ -2,6 +2,9 @@
 
 This project is a client-side Vite + TypeScript + Babylon.js 3D FPS built to deploy as **Cloudflare Workers Static Assets** (not legacy Cloudflare Pages).
 
+- **Live Production URL:** `https://the-conduit-babylon.pscypre.workers.dev`
+- **GitHub Repository:** `https://github.com/PierreDevC/the-conduit-babylon`
+
 ## Prerequisites
 
 - **Node.js** 20+ (22+ recommended) and **npm**
