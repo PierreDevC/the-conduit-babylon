@@ -18,6 +18,8 @@ export {
 
 export {
   createWeaponViewmodel,
+  getRomWeaponContainerKey,
+  preloadRomWeapons,
   registerWeaponViewmodelFactories,
   type ReloadPhase,
   type WeaponAnimationState,
