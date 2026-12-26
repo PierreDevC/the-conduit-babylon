@@ -1,0 +1,6 @@
+# Everything here is derived from the game or downloaded: never commit it
+build/
+wiikit/
+__pycache__/
+*.dol
+output.txt
