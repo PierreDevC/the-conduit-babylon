@@ -6,14 +6,22 @@ import {
   createTicketKiosk,
 } from '../assets';
 import {
+  addWallTrimRun,
   createArchBox,
+  createArchitecturalColumn,
+  createArchitecturalPlanter,
   createBacklitAdKiosk,
+  createConcreteBollard,
   createDoorwayBulkhead,
+  createGatePodium,
+  createHvacCeilingVent,
   createOverheadSign,
   createSlidingSecurityDoor,
+  createTrashReceptacle,
   getOrCreateCustomSignMaterial,
   LevelBuildContext,
   placeExplosiveCanister,
+  placeManifestProp,
   tagWorldMesh,
 } from './LevelHelpers';
 import { getAirportCustomSignMaterials } from './TerminalHall';
@@ -21,14 +29,14 @@ import { getAirportCustomSignMaterials } from './TerminalHall';
 /**
  * Builds Zone 4 (`main_concourse`: Reagan National Airport "National Hall" Grand Concourse,
  * X: -19..+19, Z: 64..122, Y: 0..15.0):
- * - Monumental vaulted ceiling with 7 arched dark-steel lattice trusses & skylight bays
+ * - Monumental vaulted ceiling with 7 arched dark-steel lattice trusses & recessed skylight spine
  * - Two giant vertical American Flags suspended inside North & South arched clerestories
  * - Central inlaid red/white/blue spoked airport floor emblem + WTI Airlines electric baggage tug
- * - West Gate wing (GATE 16 / GATE 2 / GATE 3 LED headers, check-in desks, concourse benches, Courtesy Phones)
- * - East full-height panoramic glass curtain wall facing golden-hour sunset tarmac & parked airliner
- * - West & North elevated sniper mezzanine balconies (Y = 5.2m) with steel safety railings
- * - Double-sided Flight Information Monitor islands, backlit ad kiosks, 4 explosive canisters,
- *   and North `[M] Metro Station` sliding security gate.
+ * - Architectural columns with capitals & steel plinths supporting West & North sniper mezzanines (Y=5.2m)
+ * - Detailed walnut/steel airline Gate Podiums (GATE 16 / GATE 2 / GATE 3), concourse seating,
+ *   architectural planters, stainless trash bins, and real Poly Haven GLB luggage/crates/chairs
+ * - East panoramic dusk glass wall with deep aluminum mullions & HVAC convector sill
+ * - Hero meshes flagged `reflectInMirror: true` so the polished terrazzo floor gleams realistically!
  */
 export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
   const root = new TransformNode('zone_main_concourse', ctx.scene);
@@ -53,11 +61,10 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     position: { x: 0, y: -0.2, z: zMid },
     materialId: 'airport_terrazzo',
     surfaceType: 'tile',
-    tileSize: 3.2,
+    tileSize: 3.0,
     parent: root,
   });
 
-  // Inlaid circular red/white/blue airport emblem (matching frames 42 & 48b!)
   const emblemMat = getOrCreateCustomSignMaterial(
     ctx,
     'concourse_floor_emblem_mat',
@@ -78,7 +85,6 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
       c.strokeStyle = '#c92a2a';
       c.stroke();
 
-      // Compass spokes
       c.strokeStyle = '#dce6f0';
       c.lineWidth = 10;
       for (let i = 0; i < 8; i++) {
@@ -98,7 +104,7 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
       c.fillStyle = '#b92626';
       c.fill();
     },
-    0.18
+    0.16
   );
 
   const emblemDisc = MeshBuilder.CreateDisc('concourse_floor_emblem', { radius: 5.4, tessellation: 36 }, ctx.scene);
@@ -107,12 +113,12 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
   emblemDisc.rotation.x = Math.PI / 2;
   emblemDisc.material = emblemMat;
   emblemDisc.isPickable = false;
+  tagWorldMesh(emblemDisc, 'tile');
 
   // --------------------------------------------------------------------------
-  // 2. Perimeter Walls, East Panoramic Sunset Glass Wall & Arched Steel Roof Trusses
+  // 2. Perimeter Walls, Architectural Trim, East Sunset Glass Wall & Arched Steel Trusses
   // --------------------------------------------------------------------------
 
-  // West main structural wall (X = -19)
   createArchBox(ctx, {
     name: 'concourse_wall_west',
     width: 0.7,
@@ -121,29 +127,68 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     position: { x: -19.35, y: wallH * 0.5, z: zMid },
     materialId: 'airport_concrete_wall',
     surfaceType: 'concrete',
-    tileSize: 3.6,
+    tileSize: 3.4,
     parent: root,
   });
 
-  // East panoramic floor-to-ceiling glass curtain wall (X = +19)
+  // Ground-floor & mezzanine-level walnut wainscoting + steel chair rails along West wall
+  addWallTrimRun(ctx, {
+    name: 'concourse_west_trim_ground',
+    axis: 'z',
+    wallFaceCoord: -19.0,
+    inwardSign: 1,
+    spanStart: 64.5,
+    spanEnd: 121.5,
+    floorY: 0,
+    ceilingY: 4.7,
+    useWoodWainscot: true,
+    includeCableTray: true,
+    parent: root,
+  });
+  addWallTrimRun(ctx, {
+    name: 'concourse_west_trim_mezz',
+    axis: 'z',
+    wallFaceCoord: -19.0,
+    inwardSign: 1,
+    spanStart: 74.0,
+    spanEnd: 112.0,
+    floorY: 5.2,
+    ceilingY: wallH,
+    useWoodWainscot: false,
+    includeCableTray: true,
+    parent: root,
+  });
+
+  // East panoramic floor-to-ceiling glass curtain wall (X = +19) with deep mullions & convector sill
   createArchBox(ctx, {
     name: 'concourse_east_knee',
-    width: 0.75,
-    height: 0.92,
+    width: 0.85,
+    height: 0.9,
     depth,
-    position: { x: 18.65, y: 0.46, z: zMid },
+    position: { x: 18.6, y: 0.45, z: zMid },
     materialId: 'brushed_metal',
     surfaceType: 'metal',
-    tileSize: 2.8,
+    tileSize: 2.6,
+    parent: root,
+  });
+  createArchBox(ctx, {
+    name: 'concourse_east_sill',
+    width: 0.94,
+    height: 0.08,
+    depth,
+    position: { x: 18.56, y: 0.94, z: zMid },
+    materialId: 'dark_gunmetal',
+    surfaceType: 'metal',
+    collision: false,
     parent: root,
   });
 
   createArchBox(ctx, {
     name: 'concourse_east_glass',
     width: 0.16,
-    height: wallH - 0.92,
+    height: wallH - 0.94,
     depth,
-    position: { x: 18.95, y: 0.92 + (wallH - 0.92) * 0.5, z: zMid },
+    position: { x: 18.95, y: 0.94 + (wallH - 0.94) * 0.5, z: zMid },
     materialId: 'glass_window',
     surfaceType: 'glass',
     collision: true,
@@ -152,31 +197,32 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     parent: root,
   });
 
-  // East glass curtain steel columns & horizontal transoms
   for (let z = 67; z <= 119; z += 6.5) {
     createArchBox(ctx, {
       name: `concourse_east_mullion_${z}`,
-      width: 0.42,
+      width: 0.46,
       height: wallH,
-      depth: 0.36,
-      position: { x: 18.78, y: wallH * 0.5, z },
+      depth: 0.38,
+      position: { x: 18.74, y: wallH * 0.5, z },
       materialId: 'dark_gunmetal',
       surfaceType: 'metal',
       collision: false,
       castShadow: true,
+      reflectInMirror: true,
       parent: root,
     });
   }
   for (const yBar of [4.2, 7.8]) {
     createArchBox(ctx, {
       name: `concourse_east_transom_${yBar}`,
-      width: 0.3,
+      width: 0.34,
       height: 0.24,
       depth,
-      position: { x: 18.82, y: yBar, z: zMid },
+      position: { x: 18.8, y: yBar, z: zMid },
       materialId: 'dark_gunmetal',
       surfaceType: 'metal',
       collision: false,
+      reflectInMirror: true,
       parent: root,
     });
   }
@@ -190,10 +236,9 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     position: { x: 0, y: 6.8 + (vaultPeakY - 6.8) * 0.5, z: 64.0 },
     materialId: 'airport_concrete_wall',
     surfaceType: 'concrete',
-    tileSize: 3.6,
+    tileSize: 3.4,
     parent: root,
   });
-  // Wing filler walls on South end outside Ticket Hall's X[-11..11]
   for (const side of [-1, 1]) {
     createArchBox(ctx, {
       name: `concourse_south_wing_${side}`,
@@ -203,7 +248,7 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
       position: { x: side * 15.1, y: 3.4, z: 64.0 },
       materialId: 'airport_concrete_wall',
       surfaceType: 'concrete',
-      tileSize: 3.6,
+      tileSize: 3.4,
       parent: root,
     });
   }
@@ -233,6 +278,10 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     parent: root,
   });
 
+  // Security bollards flanking North Metro Escalator gate
+  createConcreteBollard(ctx, 'concourse_exit_bollard_l', { x: -3.2, y: 0, z: 120.8 }, root);
+  createConcreteBollard(ctx, 'concourse_exit_bollard_r', { x: 3.2, y: 0, z: 120.8 }, root);
+
   // Vaulted Roof Slopes & 7 Arched Dark-Steel Lattice Trusses (Reagan National signature!)
   const slopeAngle = 0.2;
   for (const side of [-1, 1]) {
@@ -245,43 +294,55 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
       rotation: { x: 0, y: 0, z: -side * slopeAngle },
       materialId: 'ceiling_panel',
       surfaceType: 'metal',
-      tileSize: 4.0,
+      tileSize: 3.8,
       collision: false,
       parent: root,
     });
   }
 
-  // Central vaulted skylight spine
+  // Central vaulted skylight spine with dark louver frame
   createArchBox(ctx, {
-    name: 'concourse_central_skylight',
-    width: 6.2,
-    height: 0.14,
-    depth: depth - 4.0,
-    position: { x: 0, y: vaultPeakY - 0.15, z: zMid },
-    materialId: 'ceiling_light',
-    surfaceType: 'glass',
+    name: 'concourse_skylight_frame',
+    width: 6.8,
+    height: 0.24,
+    depth: depth - 3.6,
+    position: { x: 0, y: vaultPeakY - 0.1, z: zMid },
+    materialId: 'dark_gunmetal',
+    surfaceType: 'metal',
     collision: false,
     pickable: false,
     parent: root,
   });
+  createArchBox(ctx, {
+    name: 'concourse_central_skylight',
+    width: 6.0,
+    height: 0.12,
+    depth: depth - 4.0,
+    position: { x: 0, y: vaultPeakY - 0.18, z: zMid },
+    materialId: 'ceiling_light',
+    surfaceType: 'glass',
+    collision: false,
+    pickable: false,
+    reflectInMirror: true,
+    parent: root,
+  });
 
-  // 7 monumental steel roof trusses spanning X[-19..+19]
   for (let z = 69; z <= 117; z += 8) {
     for (const side of [-1, 1]) {
       createArchBox(ctx, {
         name: `concourse_truss_arm_${z}_${side}`,
         width: 19.8,
-        height: 0.55,
-        depth: 0.48,
+        height: 0.58,
+        depth: 0.5,
         position: { x: side * 9.5, y: 12.6, z },
         rotation: { x: 0, y: 0, z: -side * slopeAngle },
         materialId: 'dark_gunmetal',
         surfaceType: 'metal',
         collision: false,
+        reflectInMirror: true,
         parent: root,
       });
     }
-    // Horizontal steel tie-rod across the vault (anchors for Rappel Commandos!)
     createArchBox(ctx, {
       name: `concourse_tie_beam_${z}`,
       width: 28.0,
@@ -295,7 +356,7 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     });
   }
 
-  // Two Giant Suspended Vertical American Flags at North & South Ends (frames 36, 39, 54!)
+  // Two Giant Suspended Vertical American Flags at North & South Ends (reflected on terrazzo floor!)
   const flagMat = getOrCreateCustomSignMaterial(
     ctx,
     'concourse_american_flag_mat',
@@ -308,7 +369,6 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
         c.fillStyle = i % 2 === 0 ? '#a82228' : '#e6e2d8';
         c.fillRect(i * sw, 0, sw + 1, h);
       }
-      // Canton (top-left vertical hang)
       c.fillStyle = '#183264';
       c.fillRect(0, 0, sw * 7, h * 0.42);
       c.fillStyle = '#eef2f6';
@@ -320,7 +380,7 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
         }
       }
     },
-    0.28
+    0.26
   );
 
   for (const [label, zPos] of [
@@ -332,13 +392,13 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     flag.position.set(0, 10.6, zPos);
     flag.material = flagMat;
     flag.isPickable = false;
+    ctx.reflectiveTargets.push(flag);
   }
 
   // --------------------------------------------------------------------------
-  // 3. Elevated Sniper Mezzanine Balconies (Y = 5.2m) — West & North Overlooks
+  // 3. Elevated Sniper Mezzanine Balconies (Y = 5.2m): West & North Overlooks
   // --------------------------------------------------------------------------
 
-  // West Mezzanine Balcony (X: -19..-13.5, Z: 74..112, deck top Y = 5.2)
   createArchBox(ctx, {
     name: 'mezzanine_west_deck',
     width: 5.5,
@@ -349,9 +409,21 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     surfaceType: 'concrete',
     tileSize: 3.0,
     castShadow: true,
+    reflectInMirror: true,
     parent: root,
   });
-  // West Mezzanine safety railing (X = -13.65, Y: 5.2..6.22)
+  // Dark steel fascia I-beam edge trim along West Mezzanine
+  createArchBox(ctx, {
+    name: 'mezzanine_west_fascia',
+    width: 0.24,
+    height: 0.62,
+    depth: 38.2,
+    position: { x: -13.48, y: 4.95, z: 93.0 },
+    materialId: 'dark_gunmetal',
+    surfaceType: 'metal',
+    collision: false,
+    parent: root,
+  });
   createArchBox(ctx, {
     name: 'mezzanine_west_rail_glass',
     width: 0.1,
@@ -374,18 +446,18 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     parent: root,
   });
 
-  // Structural columns supporting West Mezzanine + red GATE LED signs!
+  // Architectural Structural Columns supporting West Mezzanine + GATE 16 / GATE 2 / GATE 3 LED headers
   const gateLabels = ['GATE 16', 'GATE 2', 'GATE 3'];
   [76, 93, 110].forEach((zCol, idx) => {
-    createArchBox(ctx, {
+    createArchitecturalColumn(ctx, {
       name: `concourse_west_col_${zCol}`,
-      width: 0.85,
+      x: -13.9,
+      z: zCol,
+      floorY: 0,
       height: 5.0,
-      depth: 0.85,
-      position: { x: -13.9, y: 2.5, z: zCol },
-      materialId: 'brushed_metal',
-      surfaceType: 'metal',
-      castShadow: true,
+      radius: 0.44,
+      shaftMatId: 'brushed_metal',
+      reflectInMirror: true,
       parent: root,
     });
 
@@ -409,10 +481,11 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     );
     const gateSign = MeshBuilder.CreatePlane(`concourse_gate_sign_${idx}`, { width: 1.9, height: 0.62 }, ctx.scene);
     gateSign.parent = root;
-    gateSign.position.set(-13.42, 4.45, zCol);
+    gateSign.position.set(-13.38, 4.45, zCol);
     gateSign.rotation.y = -Math.PI / 2;
     gateSign.material = gateMat;
     gateSign.isPickable = false;
+    ctx.reflectiveTargets.push(gateSign);
   });
 
   // North Mezzanine Overlook (X: -12..+12, Z: 112.5..121.5, deck top Y = 5.2)
@@ -426,6 +499,18 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     surfaceType: 'concrete',
     tileSize: 3.0,
     castShadow: true,
+    reflectInMirror: true,
+    parent: root,
+  });
+  createArchBox(ctx, {
+    name: 'mezzanine_north_fascia',
+    width: 24.2,
+    height: 0.62,
+    depth: 0.24,
+    position: { x: 0, y: 4.95, z: 112.48 },
+    materialId: 'dark_gunmetal',
+    surfaceType: 'metal',
+    collision: false,
     parent: root,
   });
   createArchBox(ctx, {
@@ -450,17 +535,17 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     parent: root,
   });
 
-  // Support columns for North Mezzanine (keeping center path X[-5.5..+5.5] completely open!)
+  // Architectural columns for North Mezzanine (keeping center path X[-5.5..+5.5] open!)
   for (const xCol of [-10.5, -5.8, 5.8, 10.5]) {
-    createArchBox(ctx, {
+    createArchitecturalColumn(ctx, {
       name: `mezzanine_north_col_${xCol}`,
-      width: 0.85,
+      x: xCol,
+      z: 113.0,
+      floorY: 0,
       height: 5.0,
-      depth: 0.85,
-      position: { x: xCol, y: 2.5, z: 113.0 },
-      materialId: 'brushed_metal',
-      surfaceType: 'metal',
-      castShadow: true,
+      radius: 0.44,
+      shaftMatId: 'brushed_metal',
+      reflectInMirror: true,
       parent: root,
     });
   }
@@ -468,19 +553,20 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
   // Hanging National Guard & Aero-Evac Banners on Mezzanine Fascia
   const ngFascia = MeshBuilder.CreatePlane('concourse_banner_ng_west', { width: 5.4, height: 2.2 }, ctx.scene);
   ngFascia.parent = root;
-  ngFascia.position.set(-13.45, 7.6, 86.0);
+  ngFascia.position.set(-13.38, 7.6, 86.0);
   ngFascia.rotation.y = -Math.PI / 2;
   ngFascia.material = ctx.materials.getMaterial('banner_national_guard');
   ngFascia.isPickable = false;
+  ctx.reflectiveTargets.push(ngFascia);
 
   const aeroFascia = MeshBuilder.CreatePlane('concourse_banner_aero_north', { width: 6.2, height: 2.4 }, ctx.scene);
   aeroFascia.parent = root;
-  aeroFascia.position.set(0, 7.8, 112.4);
+  aeroFascia.position.set(0, 7.8, 112.38);
   aeroFascia.rotation.y = Math.PI;
   aeroFascia.material = ctx.materials.getMaterial('banner_aero_evac');
   aeroFascia.isPickable = false;
+  ctx.reflectiveTargets.push(aeroFascia);
 
-  // Overhead Metro Station Exit Sign above North Escalator Gate (matching frame 53 & 54!)
   createOverheadSign(ctx, {
     name: 'concourse_sign_metro_exit',
     position: { x: 0, y: 4.15, z: 120.2 },
@@ -488,14 +574,14 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     height: 1.05,
     ceilingY: 4.7,
     material: ctx.materials.getMaterial('sign_metro'),
+    reflectInMirror: true,
     parent: root,
   });
 
   // --------------------------------------------------------------------------
-  // 4. Tactical Ground Arena Cover, Baggage Tug, Flight Monitor Islands, Benches & Canisters
+  // 4. Ground Arena Cover, Airline Gate Podiums, Baggage Tug, Planters & GLB Props
   // --------------------------------------------------------------------------
 
-  // Centerpiece WTI Airlines electric baggage tug right over the airport emblem (frame 42 & 53!)
   const centralTug = createLuggageCart(
     ctx.scene,
     ctx.assets,
@@ -506,14 +592,14 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
   );
   centralTug.root.parent = root;
   ctx.collisionMeshes.push(...centralTug.collisionMeshes);
+  ctx.reflectiveTargets.push(...centralTug.meshes);
   ctx.disposables.push(() => centralTug.dispose());
 
-  // Double-sided Flight Information Monitor Islands (solid full-height flanking cover, frame 44!)
+  // Double-sided Flight Information Monitor Islands
   for (const [idx, pos] of [
     new Vector3(-7.5, 0, 79.0),
     new Vector3(7.5, 0, 102.0),
   ].entries()) {
-    // Solid pedestal base
     createArchBox(ctx, {
       name: `concourse_monitor_island_${idx}`,
       width: 3.4,
@@ -523,6 +609,7 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
       materialId: 'dark_gunmetal',
       surfaceType: 'metal',
       castShadow: true,
+      reflectInMirror: true,
       parent: root,
     });
     const board = createFlightBoardSign(
@@ -535,15 +622,17 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
       1.35
     );
     board.root.parent = root;
+    ctx.reflectiveTargets.push(...board.meshes);
     ctx.disposables.push(() => board.dispose());
   }
 
-  // Freestanding Backlit Ad Kiosks (full-height sniper cover across the hall)
+  // Freestanding Backlit Ad Kiosks (reflected in terrazzo floor!)
   createBacklitAdKiosk(ctx, {
     name: 'concourse_kiosk_1',
     position: { x: -5.0, y: 0, z: 107.0 },
     rotationY: 0.14,
     signMat: customSigns.boulevardAd,
+    reflectInMirror: true,
     parent: root,
   });
   createBacklitAdKiosk(ctx, {
@@ -551,6 +640,7 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     position: { x: 5.5, y: 0, z: 108.5 },
     rotationY: -0.18,
     signMat: customSigns.lincolnAd,
+    reflectInMirror: true,
     parent: root,
   });
   createBacklitAdKiosk(ctx, {
@@ -558,8 +648,31 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     position: { x: 8.8, y: 0, z: 79.5 },
     rotationY: -0.35,
     signMat: customSigns.lincolnAd,
+    reflectInMirror: true,
     parent: root,
   });
+
+  // Airline Gate Check-In Podiums (Walnut + Brushed Steel + Dual Monitors) at West Gate wing!
+  createGatePodium(ctx, {
+    name: 'concourse_gate_podium_16',
+    position: { x: -16.2, y: 0, z: 72.5 },
+    rotationY: Math.PI / 2,
+    parent: root,
+  });
+  createGatePodium(ctx, {
+    name: 'concourse_gate_podium_3',
+    position: { x: -16.2, y: 0, z: 112.5 },
+    rotationY: Math.PI / 2,
+    parent: root,
+  });
+
+  // Architectural Planters & Stainless Trash Receptacles grounding the hall
+  createArchitecturalPlanter(ctx, 'concourse_planter_se', { x: 15.8, y: 0, z: 71.0 }, root);
+  createArchitecturalPlanter(ctx, 'concourse_planter_ne', { x: 15.8, y: 0, z: 115.0 }, root);
+  createArchitecturalPlanter(ctx, 'concourse_planter_sw', { x: -12.6, y: 0, z: 68.5 }, root);
+  createTrashReceptacle(ctx, 'concourse_trash_1', { x: -12.8, y: 0, z: 89.0 }, root);
+  createTrashReceptacle(ctx, 'concourse_trash_2', { x: 15.8, y: 0, z: 93.0 }, root);
+  createTrashReceptacle(ctx, 'concourse_trash_3', { x: 4.5, y: 0, z: 119.5 }, root);
 
   // Concourse Seating Bench Rows (West Gate wing + East Window lounge)
   const benchSpecs: Array<{ pos: Vector3; rotY: number; seats: number }> = [
@@ -598,7 +711,6 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     ctx.disposables.push(() => kiosk.dispose());
   }
 
-  // Courtesy Telephones stainless alcove on West wall (Z = 93..97, matching frame 38 & 39!)
   createArchBox(ctx, {
     name: 'concourse_courtesy_phones_hood',
     width: 0.75,
@@ -610,7 +722,6 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     parent: root,
   });
 
-  // Additional luggage trolley cover near East flank
   const eastTrolley = createLuggageCart(
     ctx.scene,
     ctx.assets,
@@ -623,13 +734,91 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
   ctx.collisionMeshes.push(...eastTrolley.collisionMeshes);
   ctx.disposables.push(() => eastTrolley.dispose());
 
-  // 4 Explosive Red Canisters positioned tactically (including twin canisters flanking WTI tug, frame 53!)
+  // Real Poly Haven CC0 GLB Airport Props scattered naturally across National Hall!
+  placeManifestProp(ctx, {
+    modelKey: 'luggage_suitcase',
+    name: 'conc_glb_suitcase_1',
+    position: { x: -2.6, y: 0, z: 75.5 },
+    rotationY: 0.8,
+    surfaceType: 'carpet',
+    colliderSize: { x: 0.9, y: 0.55, z: 0.4 },
+    castShadow: true,
+    parent: root,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'luggage_suitcase',
+    name: 'conc_glb_suitcase_2',
+    position: { x: 4.8, y: 0, z: 89.2 },
+    rotationY: -0.4,
+    surfaceType: 'carpet',
+    colliderSize: { x: 0.9, y: 0.55, z: 0.4 },
+    castShadow: true,
+    parent: root,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'tactical_crate',
+    name: 'conc_glb_crate_1',
+    position: { x: -9.8, y: 0, z: 83.2 },
+    rotationY: 0.25,
+    surfaceType: 'metal',
+    castShadow: true,
+    parent: root,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'tactical_crate',
+    name: 'conc_glb_crate_2',
+    position: { x: 9.8, y: 0, z: 101.5 },
+    rotationY: -0.5,
+    surfaceType: 'metal',
+    castShadow: true,
+    parent: root,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'airport_chair',
+    name: 'conc_glb_lounge_chair_1',
+    position: { x: 15.8, y: 0, z: 80.5 },
+    rotationY: -Math.PI * 0.65,
+    surfaceType: 'carpet',
+    colliderSize: { x: 0.72, y: 1.0, z: 0.72 },
+    castShadow: true,
+    parent: root,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'airport_chair',
+    name: 'conc_glb_lounge_chair_2',
+    position: { x: 15.8, y: 0, z: 83.2 },
+    rotationY: -Math.PI * 0.45,
+    surfaceType: 'carpet',
+    colliderSize: { x: 0.72, y: 1.0, z: 0.72 },
+    castShadow: true,
+    parent: root,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'fire_extinguisher',
+    name: 'conc_glb_extinguisher_1',
+    position: { x: -13.1, y: 0, z: 76.0 },
+    rotationY: Math.PI / 2,
+    surfaceType: 'metal',
+    castShadow: true,
+    parent: root,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'fire_extinguisher',
+    name: 'conc_glb_extinguisher_2',
+    position: { x: 5.0, y: 0, z: 113.0 },
+    rotationY: Math.PI,
+    surfaceType: 'metal',
+    castShadow: true,
+    parent: root,
+  });
+
+  // 4 Explosive Red Canisters positioned tactically (including twin canisters flanking WTI tug!)
   placeExplosiveCanister(ctx, 'canister_conc_1', 'main_concourse', { x: -2.8, y: 0, z: 91.5 });
   placeExplosiveCanister(ctx, 'canister_conc_2', 'main_concourse', { x: 2.9, y: 0, z: 94.2 });
   placeExplosiveCanister(ctx, 'canister_conc_3', 'main_concourse', { x: -5.4, y: 0, z: 82.8 });
   placeExplosiveCanister(ctx, 'canister_conc_4', 'main_concourse', { x: 4.6, y: 0, z: 105.0 });
 
-  // Subtle decorative glowing ceiling downlight discs under the West & North mezzanines
+  // Recessed ceiling downlight cans & HVAC vents under the West & North mezzanines
   const downlightMat = ctx.assets.getOrCreatePBR('mezzanine_downlight_mat', (m) => {
     m.albedoColor = new Color3(1.0, 0.94, 0.8);
     m.emissiveColor = new Color3(1.0, 0.9, 0.72);
@@ -651,7 +840,8 @@ export function buildConcourseArena(ctx: LevelBuildContext): TransformNode {
     disc.material = downlightMat;
     disc.isPickable = false;
   }
-  tagWorldMesh(emblemDisc, 'tile');
+  createHvacCeilingVent(ctx, { name: 'mezz_hvac_w1', x: -16.2, y: 4.7, z: 83.0, parent: root });
+  createHvacCeilingVent(ctx, { name: 'mezz_hvac_w2', x: -16.2, y: 4.7, z: 103.0, parent: root });
 
   return root;
 }

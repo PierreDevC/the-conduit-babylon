@@ -56,10 +56,63 @@ function tagWorldProp(
 function makePropDispose(root: TransformNode, meshes: AbstractMesh[]): () => void {
   return () => {
     for (const m of meshes) {
-      m.dispose(false, false);
+      if (!m.isDisposed()) {
+        m.dispose(false, false);
+      }
     }
     root.dispose(false, true);
   };
+}
+
+function attachGlbProp(
+  assets: AssetRegistry,
+  modelKey: string,
+  namePrefix: string,
+  parent: TransformNode,
+  meshesOut: AbstractMesh[],
+  options?: {
+    scaleMultiplier?: number;
+    offset?: Vector3;
+    rotationY?: number;
+    cloneMaterials?: boolean;
+    tintColor?: Color3;
+  }
+): TransformNode | null {
+  if (!assets.hasModelContainer(modelKey)) return null;
+  const entries = assets.instantiateModel(modelKey, namePrefix, {
+    doNotInstantiate: true,
+    cloneMaterials: options?.cloneMaterials ?? false,
+  });
+  if (!entries || entries.rootNodes.length === 0) return null;
+
+  const manifestEntry = assets.getManifestModel(modelKey);
+  const wrap = new TransformNode(`${namePrefix}_glb`, parent.getScene());
+  wrap.parent = parent;
+  const s = (manifestEntry?.scale ?? 1.0) * (options?.scaleMultiplier ?? 1.0);
+  wrap.scaling.setAll(s);
+  wrap.position.set(
+    options?.offset?.x ?? 0,
+    (manifestEntry?.groundOffsetY ?? 0) * s + (options?.offset?.y ?? 0),
+    options?.offset?.z ?? 0
+  );
+  wrap.rotation.y = (manifestEntry?.forwardYawRad ?? 0) + (options?.rotationY ?? 0);
+
+  for (const rn of entries.rootNodes) {
+    rn.parent = wrap;
+  }
+
+  for (const m of wrap.getChildMeshes(false)) {
+    m.isPickable = false;
+    m.checkCollisions = false;
+    if (m.material instanceof PBRMaterial) {
+      m.material.environmentIntensity = 1.05;
+      if (options?.tintColor) {
+        m.material.albedoColor = options.tintColor.clone();
+      }
+    }
+    meshesOut.push(m);
+  }
+  return wrap;
 }
 
 // ============================================================================
@@ -91,7 +144,6 @@ export function createMetalDetectorArch(
   const meshes: AbstractMesh[] = [];
   const collisionMeshes: AbstractMesh[] = [];
 
-  // Left & Right solid pillars (leaving a generous 1.4m clear walkway in center)
   for (const side of [-1, 1]) {
     const pillar = MeshBuilder.CreateBox(
       `${name}_pillar_${side > 0 ? 'r' : 'l'}`,
@@ -118,7 +170,6 @@ export function createMetalDetectorArch(
     meshes.push(basePlate);
   }
 
-  // Overhead detector header
   const header = MeshBuilder.CreateBox(
     `${name}_header`,
     { width: 1.9, height: 0.32, depth: 0.72 },
@@ -132,7 +183,6 @@ export function createMetalDetectorArch(
   meshes.push(header);
   collisionMeshes.push(header);
 
-  // Status / Alarm LED strips on front & back
   for (const zSign of [-1, 1]) {
     const ledBar = MeshBuilder.CreateBox(
       `${name}_led_${zSign > 0 ? 'f' : 'b'}`,
@@ -149,7 +199,7 @@ export function createMetalDetectorArch(
     if (active) {
       ledMat.albedoColor = new Color3(1.0, 0.12, 0.12);
       ledMat.emissiveColor = new Color3(1.0, 0.14, 0.12);
-      ledMat.emissiveIntensity = 3.2;
+      ledMat.emissiveIntensity = 3.0;
     } else {
       ledMat.albedoColor = new Color3(0.1, 0.85, 0.35);
       ledMat.emissiveColor = new Color3(0.1, 0.95, 0.4);
@@ -170,7 +220,7 @@ export function createMetalDetectorArch(
 }
 
 // ============================================================================
-// 2. Ticket / Check-In Kiosk
+// 2. Ticket / Check-In Kiosk (Poly Haven walnut veneer + brushed steel + backlit screen)
 // ============================================================================
 
 export function createTicketKiosk(
@@ -182,6 +232,7 @@ export function createTicketKiosk(
 ): PropHandle {
   const lib = new ProceduralTextureLibrary(scene, assets);
   const metalMat = lib.getMaterial('brushed_metal');
+  const woodMat = lib.getMaterial('wood_panel');
   const darkMat = lib.getMaterial('dark_gunmetal');
   const screenMat = lib.getMaterial('departure_board');
   const cyanMat = lib.getMaterial('visor_cyan');
@@ -193,22 +244,29 @@ export function createTicketKiosk(
   const meshes: AbstractMesh[] = [];
   const collisionMeshes: AbstractMesh[] = [];
 
-  const body = MeshBuilder.CreateBox(`${name}_body`, { width: 0.95, height: 1.55, depth: 0.65 }, scene);
+  const body = MeshBuilder.CreateBox(`${name}_body`, { width: 0.96, height: 1.56, depth: 0.66 }, scene);
   body.parent = root;
-  body.position = new Vector3(0, 0.775, 0);
+  body.position = new Vector3(0, 0.78, 0);
   body.material = darkMat;
   body.checkCollisions = true;
   tagWorldProp(body, 'metal');
   meshes.push(body);
   collisionMeshes.push(body);
 
-  const counterTrim = MeshBuilder.CreateBox(`${name}_trim`, { width: 1.02, height: 0.08, depth: 0.72 }, scene);
+  // Architectural walnut veneer side/front trim panels
+  const woodFront = MeshBuilder.CreateBox(`${name}_woodFront`, { width: 0.84, height: 0.92, depth: 0.04 }, scene);
+  woodFront.parent = root;
+  woodFront.position = new Vector3(0, 0.48, 0.33);
+  woodFront.material = woodMat;
+  meshes.push(woodFront);
+
+  const counterTrim = MeshBuilder.CreateBox(`${name}_trim`, { width: 1.06, height: 0.08, depth: 0.76 }, scene);
   counterTrim.parent = root;
-  counterTrim.position = new Vector3(0, 1.02, 0.04);
+  counterTrim.position = new Vector3(0, 1.0, 0.05);
   counterTrim.material = metalMat;
   meshes.push(counterTrim);
 
-  const screen = MeshBuilder.CreatePlane(`${name}_screen`, { width: 0.74, height: 0.44 }, scene);
+  const screen = MeshBuilder.CreatePlane(`${name}_screen`, { width: 0.76, height: 0.44 }, scene);
   screen.parent = root;
   screen.position = new Vector3(0, 1.32, 0.34);
   screen.rotation.x = -0.22;
@@ -216,7 +274,7 @@ export function createTicketKiosk(
   tagWorldProp(screen, 'glass');
   meshes.push(screen);
 
-  const headerGlow = MeshBuilder.CreateBox(`${name}_glow`, { width: 0.85, height: 0.05, depth: 0.04 }, scene);
+  const headerGlow = MeshBuilder.CreateBox(`${name}_glow`, { width: 0.85, height: 0.045, depth: 0.04 }, scene);
   headerGlow.parent = root;
   headerGlow.position = new Vector3(0, 1.58, 0.31);
   headerGlow.material = cyanMat;
@@ -231,7 +289,7 @@ export function createTicketKiosk(
 }
 
 // ============================================================================
-// 3. Concourse Seating Bench (Row of airport seats — solid waist-high cover)
+// 3. Concourse Seating Bench (Row of airport seats, solid waist-high cover)
 // ============================================================================
 
 export function createConcourseBench(
@@ -253,17 +311,15 @@ export function createConcourseBench(
   const meshes: AbstractMesh[] = [];
   const collisionMeshes: AbstractMesh[] = [];
 
-  const seatW = 0.62;
+  const seatW = 0.64;
   const totalW = seatCount * seatW + 0.16;
 
-  // Main support beam
   const beam = MeshBuilder.CreateBox(`${name}_beam`, { width: totalW, height: 0.08, depth: 0.12 }, scene);
   beam.parent = root;
   beam.position = new Vector3(0, 0.38, 0);
   beam.material = chromeMat;
   meshes.push(beam);
 
-  // Two end legs
   for (const side of [-1, 1]) {
     const leg = MeshBuilder.CreateBox(`${name}_leg_${side}`, { width: 0.08, height: 0.42, depth: 0.56 }, scene);
     leg.parent = root;
@@ -272,7 +328,6 @@ export function createConcourseBench(
     meshes.push(leg);
   }
 
-  // Individual contoured airport seats + chrome armrests
   for (let i = 0; i < seatCount; i++) {
     const x = -((seatCount - 1) * seatW) / 2 + i * seatW;
 
@@ -301,7 +356,6 @@ export function createConcourseBench(
     meshes.push(arm);
   }
 
-  // Clean invisible unified collision box so player never snags on seat gaps
   const collider = MeshBuilder.CreateBox(
     `${name}_collider`,
     { width: totalW + 0.05, height: 1.02, depth: 0.68 },
@@ -324,7 +378,7 @@ export function createConcourseBench(
 }
 
 // ============================================================================
-// 4. Luggage Cart (Airport baggage tug & luggage trolley variants)
+// 4. Luggage Cart (Airport baggage tug & trolley with real Poly Haven GLB suitcases!)
 // ============================================================================
 
 export function createLuggageCart(
@@ -343,8 +397,10 @@ export function createLuggageCart(
 
   const tealMat = assets.getOrCreatePBR('airport_tug_teal', (m) => {
     m.albedoColor = new Color3(0.24, 0.48, 0.56);
-    m.metallic = 0.4;
-    m.roughness = 0.36;
+    m.metallic = 0.48;
+    m.roughness = 0.32;
+    m.clearCoat.isEnabled = true;
+    m.clearCoat.intensity = 0.4;
   });
 
   const luggageMat = assets.getOrCreatePBR('airport_luggage_dark', (m) => {
@@ -361,7 +417,6 @@ export function createLuggageCart(
   const collisionMeshes: AbstractMesh[] = [];
 
   if (variant === 'tug') {
-    // Airport electric baggage tug matching frame 40!
     const chassis = MeshBuilder.CreateBox(`${name}_chassis`, { width: 1.35, height: 0.48, depth: 2.8 }, scene);
     chassis.parent = root;
     chassis.position = new Vector3(0, 0.44, 0);
@@ -395,7 +450,13 @@ export function createLuggageCart(
     meshes.push(cargoBox);
     collisionMeshes.push(cargoBox);
 
-    // 4 rubber wheels
+    // Top luggage suitcase GLB perched on flatbed if loaded
+    attachGlbProp(assets, 'luggage_suitcase', `${name}_suit1`, root, meshes, {
+      scaleMultiplier: 0.85,
+      offset: new Vector3(0, 1.3, -0.45),
+      rotationY: 0.2,
+    });
+
     for (const wx of [-0.64, 0.64]) {
       for (const wz of [-0.95, 0.95]) {
         const wheel = MeshBuilder.CreateCylinder(
@@ -411,7 +472,6 @@ export function createLuggageCart(
       }
     }
   } else {
-    // Hand-pushed luggage trolley with stacked suitcases
     const deck = MeshBuilder.CreateBox(`${name}_deck`, { width: 0.72, height: 0.08, depth: 1.1 }, scene);
     deck.parent = root;
     deck.position = new Vector3(0, 0.18, 0);
@@ -427,21 +487,31 @@ export function createLuggageCart(
     handleFrame.material = chromeMat;
     meshes.push(handleFrame);
 
-    const bag1 = MeshBuilder.CreateBox(`${name}_bag1`, { width: 0.56, height: 0.34, depth: 0.72 }, scene);
-    bag1.parent = root;
-    bag1.position = new Vector3(0, 0.4, 0.08);
-    bag1.material = luggageMat;
-    bag1.checkCollisions = true;
-    tagWorldProp(bag1, 'carpet');
-    meshes.push(bag1);
-    collisionMeshes.push(bag1);
+    const glbBag = attachGlbProp(assets, 'luggage_suitcase', `${name}_glbBag`, root, meshes, {
+      scaleMultiplier: 0.72,
+      offset: new Vector3(0, 0.22, 0.08),
+      rotationY: Math.PI / 2,
+    });
 
-    const bag2 = MeshBuilder.CreateBox(`${name}_bag2`, { width: 0.44, height: 0.28, depth: 0.56 }, scene);
-    bag2.parent = root;
-    bag2.position = new Vector3(0.03, 0.71, 0.05);
-    bag2.rotation.y = 0.18;
-    bag2.material = tealMat;
-    meshes.push(bag2);
+    if (!glbBag) {
+      const bag1 = MeshBuilder.CreateBox(`${name}_bag1`, { width: 0.56, height: 0.34, depth: 0.72 }, scene);
+      bag1.parent = root;
+      bag1.position = new Vector3(0, 0.4, 0.08);
+      bag1.material = luggageMat;
+      bag1.checkCollisions = true;
+      tagWorldProp(bag1, 'carpet');
+      meshes.push(bag1);
+      collisionMeshes.push(bag1);
+    } else {
+      const bagCol = MeshBuilder.CreateBox(`${name}_bagCol`, { width: 0.62, height: 0.56, depth: 0.8 }, scene);
+      bagCol.parent = root;
+      bagCol.position = new Vector3(0, 0.48, 0.08);
+      bagCol.isVisible = false;
+      bagCol.isPickable = false;
+      bagCol.checkCollisions = true;
+      meshes.push(bagCol);
+      collisionMeshes.push(bagCol);
+    }
   }
 
   return {
@@ -453,7 +523,7 @@ export function createLuggageCart(
 }
 
 // ============================================================================
-// 5. Explosive Red Canister (Pressurized hazard barrel — shoots to detonate!)
+// 5. Explosive Red Canister (Poly Haven GLB propane tank + crimson hazard finish)
 // ============================================================================
 
 export function createExplosiveCanister(
@@ -465,7 +535,6 @@ export function createExplosiveCanister(
   const lib = new ProceduralTextureLibrary(scene, assets);
   const canisterMat = lib.getMaterial('canister_red');
   const darkMat = lib.getMaterial('dark_gunmetal');
-  const chromeMat = lib.getMaterial('chrome_steel');
   const hazardGlow = lib.getMaterial('visor_amber');
 
   const root = new TransformNode(`canister_${canisterId}`, scene);
@@ -474,67 +543,66 @@ export function createExplosiveCanister(
   const meshes: AbstractMesh[] = [];
   const collisionMeshes: AbstractMesh[] = [];
 
-  const cylinder = MeshBuilder.CreateCylinder(
+  // Primary pickable & collidable hitMesh (parent for visual GLB so disabling hitMesh hides canister cleanly)
+  const hitMesh = MeshBuilder.CreateCylinder(
     `canister_${canisterId}_body`,
-    { diameter: 0.58, height: 1.05, tessellation: 18 },
+    { diameter: 0.56, height: 1.02, tessellation: 16 },
     scene
   );
-  cylinder.parent = root;
-  cylinder.position = new Vector3(0, 0.525, 0);
-  cylinder.material = canisterMat;
-  cylinder.checkCollisions = true;
-  cylinder.isPickable = true;
-  cylinder.metadata = {
+  hitMesh.parent = root;
+  hitMesh.position = new Vector3(0, 0.51, 0);
+  hitMesh.checkCollisions = true;
+  hitMesh.isPickable = true;
+  hitMesh.metadata = {
     tag: 'canister',
     canisterId,
     hitboxZone: 'canister',
     destructible: true,
     surfaceType: 'metal',
   } as MeshMetadata;
-  meshes.push(cylinder);
-  collisionMeshes.push(cylinder);
+  meshes.push(hitMesh);
+  collisionMeshes.push(hitMesh);
 
-  // Top & bottom protective steel rims
-  for (const y of [0.06, 1.02]) {
-    const rim = MeshBuilder.CreateTorus(
-      `canister_${canisterId}_rim_${y}`,
-      { diameter: 0.58, thickness: 0.045, tessellation: 18 },
+  const glbWrap = attachGlbProp(assets, 'gas_canister', `canister_${canisterId}`, hitMesh, meshes, {
+    scaleMultiplier: 1.3,
+    offset: new Vector3(0, -0.51, 0),
+    cloneMaterials: true,
+    tintColor: new Color3(0.88, 0.14, 0.12),
+  });
+
+  if (glbWrap) {
+    hitMesh.isVisible = false;
+    // Glowing pressure beacon on top valve so players immediately spot explosive canisters in combat!
+    const beacon = MeshBuilder.CreateSphere(
+      `canister_${canisterId}_beacon`,
+      { diameter: 0.09, segments: 8 },
       scene
     );
-    rim.parent = root;
-    rim.position = new Vector3(0, y, 0);
-    rim.material = darkMat;
-    rim.isPickable = false;
-    meshes.push(rim);
+    beacon.parent = hitMesh;
+    beacon.position = new Vector3(0, 0.48, 0);
+    beacon.material = hazardGlow;
+    beacon.isPickable = false;
+    meshes.push(beacon);
+  } else {
+    hitMesh.material = canisterMat;
+    for (const y of [-0.45, 0.48]) {
+      const rim = MeshBuilder.CreateTorus(
+        `canister_${canisterId}_rim_${y}`,
+        { diameter: 0.56, thickness: 0.04, tessellation: 16 },
+        scene
+      );
+      rim.parent = hitMesh;
+      rim.position = new Vector3(0, y, 0);
+      rim.material = darkMat;
+      rim.isPickable = false;
+      meshes.push(rim);
+    }
   }
-
-  // Pressurized top cap, valve wheel & glowing pressure indicator
-  const cap = MeshBuilder.CreateCylinder(
-    `canister_${canisterId}_cap`,
-    { diameter: 0.24, height: 0.14, tessellation: 12 },
-    scene
-  );
-  cap.parent = root;
-  cap.position = new Vector3(0, 1.1, 0);
-  cap.material = chromeMat;
-  cap.metadata = cylinder.metadata;
-  meshes.push(cap);
-
-  const beacon = MeshBuilder.CreateSphere(
-    `canister_${canisterId}_beacon`,
-    { diameter: 0.1, segments: 8 },
-    scene
-  );
-  beacon.parent = root;
-  beacon.position = new Vector3(0, 1.2, 0);
-  beacon.material = hazardGlow;
-  beacon.isPickable = false;
-  meshes.push(beacon);
 
   return {
     canisterId,
     root,
-    hitMesh: cylinder,
+    hitMesh,
     meshes,
     collisionMeshes,
     dispose: makePropDispose(root, meshes),
@@ -542,7 +610,7 @@ export function createExplosiveCanister(
 }
 
 // ============================================================================
-// 6. Pickups: Health Pack, Ammo Box, Trust Data Disk, ASE Glyph Node
+// 6. Pickups: Health Pack (GLB), Ammo Box (GLB), Trust Data Disk, ASE Glyph Node
 // ============================================================================
 
 export function createHealthPack(
@@ -553,7 +621,6 @@ export function createHealthPack(
 ): AnimatedPickupHandle {
   const lib = new ProceduralTextureLibrary(scene, assets);
   const bodyMat = lib.getMaterial('health_pack_body');
-  const darkMat = lib.getMaterial('dark_gunmetal');
 
   const root = new TransformNode(`pickup_health_${pickupId}`, scene);
   root.position.copyFrom(position);
@@ -563,15 +630,18 @@ export function createHealthPack(
   const pack = MeshBuilder.CreateBox(`health_${pickupId}_box`, { width: 0.44, height: 0.18, depth: 0.34 }, scene);
   pack.parent = root;
   pack.position = new Vector3(0, 0.28, 0);
-  pack.material = bodyMat;
   pack.metadata = { tag: 'pickup', pickupId, surfaceType: 'metal' } as MeshMetadata;
   meshes.push(pack);
 
-  const handle = MeshBuilder.CreateBox(`health_${pickupId}_handle`, { width: 0.18, height: 0.04, depth: 0.05 }, scene);
-  handle.parent = pack;
-  handle.position = new Vector3(0, 0, 0.19);
-  handle.material = darkMat;
-  meshes.push(handle);
+  const glbWrap = attachGlbProp(assets, 'health_pack', `health_${pickupId}`, pack, meshes, {
+    scaleMultiplier: 1.0,
+    offset: new Vector3(0, -0.08, 0),
+  });
+  if (glbWrap) {
+    pack.isVisible = false;
+  } else {
+    pack.material = bodyMat;
+  }
 
   let phase = Math.random() * Math.PI * 2;
   return {
@@ -597,7 +667,6 @@ export function createAmmoBox(
   const lib = new ProceduralTextureLibrary(scene, assets);
   const bodyMat = lib.getMaterial('ammo_crate_body');
   const glowMat = lib.getMaterial('ammo_crate_glow');
-  const darkMat = lib.getMaterial('dark_gunmetal');
 
   const root = new TransformNode(`pickup_ammo_${pickupId}`, scene);
   root.position.copyFrom(position);
@@ -607,24 +676,27 @@ export function createAmmoBox(
   const crate = MeshBuilder.CreateBox(`ammo_${pickupId}_crate`, { width: 0.62, height: 0.32, depth: 0.38 }, scene);
   crate.parent = root;
   crate.position = new Vector3(0, 0.18, 0);
-  crate.material = bodyMat;
   crate.metadata = { tag: 'pickup', pickupId, surfaceType: 'metal' } as MeshMetadata;
   meshes.push(crate);
 
-  // Iconic Conduit glowing yellow-gold top bar (matching frame 49!)
-  const glowTop = MeshBuilder.CreateBox(`ammo_${pickupId}_glow`, { width: 0.56, height: 0.04, depth: 0.32 }, scene);
+  const glbWrap = attachGlbProp(assets, 'tactical_crate', `ammo_${pickupId}`, crate, meshes, {
+    scaleMultiplier: 1.05,
+    offset: new Vector3(0, -0.18, 0),
+    rotationY: Math.PI / 2,
+  });
+
+  if (glbWrap) {
+    crate.isVisible = false;
+  } else {
+    crate.material = bodyMat;
+  }
+
+  // Iconic Conduit amber tactical status beacon strip
+  const glowTop = MeshBuilder.CreateBox(`ammo_${pickupId}_glow`, { width: 0.44, height: 0.025, depth: 0.09 }, scene);
   glowTop.parent = crate;
-  glowTop.position = new Vector3(0, 0.17, 0);
+  glowTop.position = new Vector3(0, 0.22, 0);
   glowTop.material = glowMat;
   meshes.push(glowTop);
-
-  for (const x of [-0.22, 0.22]) {
-    const latch = MeshBuilder.CreateBox(`ammo_${pickupId}_latch_${x}`, { width: 0.06, height: 0.12, depth: 0.4 }, scene);
-    latch.parent = crate;
-    latch.position = new Vector3(x, 0.06, 0);
-    latch.material = darkMat;
-    meshes.push(latch);
-  }
 
   let phase = Math.random() * Math.PI * 2;
   return {
@@ -634,12 +706,128 @@ export function createAmmoBox(
     collisionMeshes: [],
     update: (dt: number) => {
       phase += dt * 3.0;
-      const pulse = 1.0 + Math.sin(phase) * 0.03;
+      const pulse = 1.0 + Math.sin(phase) * 0.04;
       glowTop.scaling.set(pulse, 1, pulse);
     },
     dispose: makePropDispose(root, meshes),
   };
 }
+
+// ============================================================================
+// 7. New Grounded Airport Dressing Props (Poly Haven GLBs for Level Builder!)
+// ============================================================================
+
+export function createAirportChair(
+  scene: Scene,
+  assets: AssetRegistry,
+  name: string,
+  position = Vector3.Zero(),
+  rotationY = 0
+): PropHandle {
+  const root = new TransformNode(name, scene);
+  root.position.copyFrom(position);
+  root.rotation.y = rotationY;
+  const meshes: AbstractMesh[] = [];
+  const collisionMeshes: AbstractMesh[] = [];
+
+  const glb = attachGlbProp(assets, 'airport_chair', name, root, meshes);
+  if (!glb) {
+    return createConcourseBench(scene, assets, name, position, rotationY, 1);
+  }
+
+  const col = MeshBuilder.CreateBox(`${name}_col`, { width: 0.7, height: 1.05, depth: 0.68 }, scene);
+  col.parent = root;
+  col.position = new Vector3(0, 0.525, 0);
+  col.isVisible = false;
+  col.isPickable = false;
+  col.checkCollisions = true;
+  meshes.push(col);
+  collisionMeshes.push(col);
+
+  return {
+    root,
+    meshes,
+    collisionMeshes,
+    dispose: makePropDispose(root, meshes),
+  };
+}
+
+export function createFireExtinguisher(
+  scene: Scene,
+  assets: AssetRegistry,
+  name: string,
+  position = Vector3.Zero(),
+  rotationY = 0
+): PropHandle {
+  const lib = new ProceduralTextureLibrary(scene, assets);
+  const root = new TransformNode(name, scene);
+  root.position.copyFrom(position);
+  root.rotation.y = rotationY;
+  const meshes: AbstractMesh[] = [];
+
+  const glb = attachGlbProp(assets, 'fire_extinguisher', name, root, meshes);
+  if (!glb) {
+    const cyl = MeshBuilder.CreateCylinder(`${name}_cyl`, { diameter: 0.18, height: 0.6, tessellation: 12 }, scene);
+    cyl.parent = root;
+    cyl.position.y = 0.3;
+    cyl.material = lib.getMaterial('canister_red');
+    meshes.push(cyl);
+  }
+
+  return {
+    root,
+    meshes,
+    collisionMeshes: [],
+    dispose: makePropDispose(root, meshes),
+  };
+}
+
+export function createSuitcaseProp(
+  scene: Scene,
+  assets: AssetRegistry,
+  name: string,
+  position = Vector3.Zero(),
+  rotationY = 0,
+  scaleMultiplier = 1.0
+): PropHandle {
+  const root = new TransformNode(name, scene);
+  root.position.copyFrom(position);
+  root.rotation.y = rotationY;
+  const meshes: AbstractMesh[] = [];
+  const collisionMeshes: AbstractMesh[] = [];
+
+  const glb = attachGlbProp(assets, 'luggage_suitcase', name, root, meshes, { scaleMultiplier });
+  if (!glb) {
+    const box = MeshBuilder.CreateBox(`${name}_fb`, { width: 0.8, height: 0.35, depth: 0.25 }, scene);
+    box.parent = root;
+    box.position.y = 0.175;
+    meshes.push(box);
+  }
+
+  const col = MeshBuilder.CreateBox(
+    `${name}_col`,
+    { width: 0.9 * scaleMultiplier, height: 0.4 * scaleMultiplier, depth: 0.3 * scaleMultiplier },
+    scene
+  );
+  col.parent = root;
+  col.position.y = 0.2 * scaleMultiplier;
+  col.isVisible = false;
+  col.isPickable = false;
+  col.checkCollisions = true;
+  meshes.push(col);
+  collisionMeshes.push(col);
+
+  return {
+    root,
+    meshes,
+    collisionMeshes,
+    dispose: makePropDispose(root, meshes),
+  };
+}
+
+// ============================================================================
+// 8. Trust Data Disk, ASE Glyph Node, Flight Board & Metro Train Car
+// ============================================================================
 
 export function createTrustDataDisk(
   scene: Scene,
@@ -790,10 +978,6 @@ export function createAseGlyphNode(
   };
 }
 
-// ============================================================================
-// 7. Overhead Flight Boards & Airport Banners
-// ============================================================================
-
 export function createFlightBoardSign(
   scene: Scene,
   assets: AssetRegistry,
@@ -845,10 +1029,6 @@ export function createFlightBoardSign(
   };
 }
 
-// ============================================================================
-// 8. D.C. Metro Train Car (WMATA-inspired brushed aluminum + crimson stripe)
-// ============================================================================
-
 export function createMetroTrainCar(
   scene: Scene,
   assets: AssetRegistry,
@@ -887,7 +1067,6 @@ export function createMetroTrainCar(
   const carW = 3.2;
   const carH = 3.2;
 
-  // Floor slab (player can walk right inside the train car!)
   const floor = MeshBuilder.CreateBox(`${name}_floor`, { width: carW, height: 0.2, depth: carLen }, scene);
   floor.parent = root;
   floor.position = new Vector3(0, 0.1, 0);
@@ -897,7 +1076,6 @@ export function createMetroTrainCar(
   meshes.push(floor);
   collisionMeshes.push(floor);
 
-  // Roof + fluorescent interior strip
   const roof = MeshBuilder.CreateBox(`${name}_roof`, { width: carW, height: 0.24, depth: carLen }, scene);
   roof.parent = root;
   roof.position = new Vector3(0, carH, 0);
@@ -923,7 +1101,6 @@ export function createMetroTrainCar(
   cabinLight.intensity = 10;
   cabinLight.range = 16;
 
-  // Front & back bulkheads
   for (const zSign of [-1, 1]) {
     const endWall = MeshBuilder.CreateBox(`${name}_end_${zSign}`, { width: carW, height: carH, depth: 0.22 }, scene);
     endWall.parent = root;
@@ -935,7 +1112,6 @@ export function createMetroTrainCar(
     collisionMeshes.push(endWall);
   }
 
-  // Far side solid wall (right side +X)
   const farWall = MeshBuilder.CreateBox(`${name}_farWall`, { width: 0.18, height: carH, depth: carLen }, scene);
   farWall.parent = root;
   farWall.position = new Vector3(carW / 2 - 0.09, carH / 2, 0);
@@ -945,7 +1121,6 @@ export function createMetroTrainCar(
   meshes.push(farWall);
   collisionMeshes.push(farWall);
 
-  // Platform-facing side (-X) split around a wide 2.4m central boarding doorway
   for (const zCenter of [-5.1, 5.1]) {
     const seg = MeshBuilder.CreateBox(`${name}_nearWall_${zCenter}`, { width: 0.18, height: carH, depth: 7.8 }, scene);
     seg.parent = root;
@@ -956,7 +1131,6 @@ export function createMetroTrainCar(
     meshes.push(seg);
     collisionMeshes.push(seg);
 
-    // Side windows along wall segments
     const win = MeshBuilder.CreateBox(`${name}_win_${zCenter}`, { width: 0.22, height: 1.05, depth: 4.8 }, scene);
     win.parent = root;
     win.position = new Vector3(-(carW / 2 - 0.09), 2.0, zCenter);
@@ -964,14 +1138,12 @@ export function createMetroTrainCar(
     meshes.push(win);
   }
 
-  // Door lintel above central boarding gap
   const doorHeader = MeshBuilder.CreateBox(`${name}_doorHeader`, { width: 0.22, height: 0.65, depth: 2.5 }, scene);
   doorHeader.parent = root;
   doorHeader.position = new Vector3(-(carW / 2 - 0.09), carH - 0.325, 0);
   doorHeader.material = liveryMat;
   meshes.push(doorHeader);
 
-  // Animated sliding Metro doors
   const leftDoor = MeshBuilder.CreateBox(`${name}_doorLeft`, { width: 0.1, height: 2.35, depth: 1.2 }, scene);
   leftDoor.parent = root;
   leftDoor.position = new Vector3(-(carW / 2 - 0.04), 1.35, -0.6);
@@ -992,7 +1164,6 @@ export function createMetroTrainCar(
   collisionMeshes.push(rightDoor);
   doorMeshes.push(rightDoor);
 
-  // Interior red molded D.C. Metro seats & vertical grab poles
   for (const zPos of [-6.8, -4.6, -2.6, 2.6, 4.6, 6.8]) {
     const seat = MeshBuilder.CreateBox(`${name}_seat_${zPos}`, { width: 0.85, height: 0.85, depth: 0.55 }, scene);
     seat.parent = root;
@@ -1007,7 +1178,6 @@ export function createMetroTrainCar(
     meshes.push(pole);
   }
 
-  // Interior bulkhead liner panel
   const liner = MeshBuilder.CreateBox(`${name}_liner`, { width: 0.04, height: 2.6, depth: carLen - 0.4 }, scene);
   liner.parent = root;
   liner.position = new Vector3(carW / 2 - 0.2, 1.5, 0);
@@ -1015,7 +1185,7 @@ export function createMetroTrainCar(
   meshes.push(liner);
 
   let doorsOpen = true;
-  let doorSlide = 1; // 0 = closed, 1 = open
+  let doorSlide = 1;
 
   const applyDoorPositions = () => {
     const offset = 0.6 + doorSlide * 1.15;
@@ -1075,5 +1245,14 @@ export function registerPropFactories(assets: AssetRegistry): void {
   );
   assets.registerMeshFactory('prop_metro_train', (scene, name) =>
     createMetroTrainCar(scene, assets, name).root
+  );
+  assets.registerMeshFactory('prop_airport_chair', (scene, name) =>
+    createAirportChair(scene, assets, name).root
+  );
+  assets.registerMeshFactory('prop_fire_extinguisher', (scene, name) =>
+    createFireExtinguisher(scene, assets, name).root
+  );
+  assets.registerMeshFactory('prop_suitcase', (scene, name) =>
+    createSuitcaseProp(scene, assets, name).root
   );
 }

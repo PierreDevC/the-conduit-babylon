@@ -1,5 +1,6 @@
 import type { EventBus } from '../core/EventBus';
 import type { HudSnapshot, Vec3, WeaponId } from '../core/types';
+import { GRENADE_ICON_SVG, WEAPON_SILHOUETTES } from './ConduitArtwork';
 import { Radar } from './Radar';
 import { Subtitles } from './Subtitles';
 
@@ -17,76 +18,49 @@ interface FeedEntry {
   duration: number;
 }
 
-const WEAPON_SVGS: Record<WeaponId, string> = {
-  usp45: `<svg viewBox="0 0 110 34" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-    <path d="M22 8H84L88 12V16H64L58 19H46L41 31H28L33 17H22V8ZM86 11H92V14H86V11ZM48 18H56L54 22H47L48 18Z"/>
-  </svg>`,
-  mp5: `<svg viewBox="0 0 110 34" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-    <path d="M12 11H24V15H30V10H72L78 13H96V16H78V18H67L63 31H55L58 18H45L41 29H33L36 18H24V22H12V11ZM42 6H56V9H42V6Z"/>
-  </svg>`,
-  scar: `<svg viewBox="0 0 110 34" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-    <path d="M6 12H25L29 9H74L79 12H104V15H79V18H69L67 30H58L60 18H46L42 28H35L38 18H24L20 24H6V12ZM42 5H60V8H42V5Z"/>
-  </svg>`,
-  shotgun: `<svg viewBox="0 0 110 34" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-    <path d="M6 15L22 12H88V15H104V18H62V21H42L36 29H27L32 19H21L10 24L6 15ZM64 18H86V21H64V18Z"/>
-  </svg>`,
-  sniper: `<svg viewBox="0 0 110 34" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-    <path d="M4 15H24L28 12H72V14H108V16.5H72V19H56L53 27H46L48 19H34L29 27H22L25 19H12L4 23V15ZM36 6H64V10H36V6Z"/>
-  </svg>`,
-  deatomizer: `<svg viewBox="0 0 110 34" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-    <path d="M16 14C16 10 24 8 38 8H76C86 8 96 11 98 15C96 19 86 21 74 21H52L46 30H36L40 21H22L16 14Z"/>
-    <circle cx="72" cy="14.5" r="3.2" fill="#5cecff"/>
-  </svg>`,
-  ase: `<svg viewBox="0 0 110 34" fill="none" stroke="currentColor" stroke-width="2" xmlns="http://www.w3.org/2000/svg">
-    <circle cx="55" cy="17" r="12" stroke-dasharray="4 2.5"/>
-    <path d="M41 17C45 11.5 50 9.5 55 9.5C60 9.5 65 11.5 69 17C65 22.5 60 24.5 55 24.5C50 24.5 45 22.5 41 17Z"/>
-    <circle cx="55" cy="17" r="3.5" fill="#5cecff" stroke="none"/>
-  </svg>`,
-};
+const ASE_RING_CIRCUMFERENCE = 2 * Math.PI * 44;
 
-const GRENADE_SVG = `<svg viewBox="0 0 20 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-  <path d="M7 2H13V4.5H15L16.5 7L14.5 8L13.2 6H6.8V4.5H7V2ZM5.5 8.5C5.5 7.4 7.5 6.8 10 6.8C12.5 6.8 14.5 7.4 14.5 8.5C15.8 10.5 16.2 13.5 15.2 17C14.3 20 12.2 22 10 22C7.8 22 5.7 20 4.8 17C3.8 13.5 4.2 10.5 5.5 8.5Z"/>
-</svg>`;
-
-const ASE_RING_CIRCUMFERENCE = 2 * Math.PI * 46;
+function stripEmDashes(text: string): string {
+  return text.replace(/\u2014/g, ' - ').replace(/\u2013/g, '-');
+}
 
 export class HudManager {
   public readonly element: HTMLDivElement;
   public readonly radar: Radar;
   public readonly subtitles: Subtitles;
 
-  // Vignettes & overlays
+  // Vignettes & scope
   private readonly lowHpVignette: HTMLDivElement;
-  private readonly adsVignette: HTMLDivElement;
-  private readonly scopeReticleEl: HTMLDivElement;
+  private readonly scopeOverlay: HTMLDivElement;
 
-  // Top-left
-  private readonly healthFill: HTMLDivElement;
-  private readonly healthVal: HTMLDivElement;
-  private readonly grenadeIconsWrap: HTMLDivElement;
-  private readonly statusFeedEl: HTMLDivElement;
+  // Top-left (1-to-1 Conduit HP + split grenade tray + floating feed)
+  private readonly hpFill: HTMLDivElement;
+  private readonly grenadeActiveEl: HTMLDivElement;
+  private readonly grenadeReserveEl: HTMLDivElement;
+  private readonly eventFeedEl: HTMLDivElement;
 
-  // Top-center
-  private readonly zoneNameEl: HTMLSpanElement;
-  private readonly diskBadgeEl: HTMLSpanElement;
-  private readonly objectiveRowEl: HTMLDivElement;
-  private readonly objectiveTitleEl: HTMLSpanElement;
-  private readonly objectiveDistEl: HTMLSpanElement;
+  // Top-center minimalist objective line
+  private readonly zoneEl: HTMLDivElement;
+  private readonly objLineEl: HTMLDivElement;
+  private readonly objTitleEl: HTMLSpanElement;
+  private readonly objDistEl: HTMLSpanElement;
+  private readonly disksEl: HTMLDivElement;
 
-  // Top-right
-  private readonly weaponIconEl: HTMLDivElement;
-  private readonly weaponNameEl: HTMLDivElement;
+  // Top-right active weapon + 7-seg LED + docked secondary + ASE mode
+  private readonly weaponBoxEl: HTMLDivElement;
+  private readonly weaponSilEl: HTMLDivElement;
+  private readonly ammoLedRowEl: HTMLDivElement;
   private readonly ammoMagWrap: HTMLDivElement;
   private readonly ammoMagLive: HTMLSpanElement;
-  private readonly ammoReserveLive: HTMLSpanElement;
-  private readonly reloadTrack: HTMLDivElement;
-  private readonly reloadFill: HTMLDivElement;
-  private readonly reloadAlertEl: HTMLSpanElement;
-  private readonly enemyCountEl: HTMLSpanElement;
+  private readonly ammoResLive: HTMLSpanElement;
+  private readonly reloadHairlineEl: HTMLDivElement;
+  private readonly reloadHairlineFill: HTMLDivElement;
+  private readonly aseBarWrapEl: HTMLDivElement;
+  private readonly aseBarFillEl: HTMLDivElement;
+  private readonly secondaryDockEl: HTMLDivElement;
+  private readonly reloadHintEl: HTMLDivElement;
 
-  // Center reticle / deadzone / hitmarker / damage / ASE
-  private readonly deadzoneBox: HTMLDivElement;
-  private readonly reticleAnchor: HTMLDivElement;
+  // Center combat HUD
   private readonly crosshairEl: HTMLDivElement;
   private readonly chRing: HTMLDivElement;
   private readonly chTop: HTMLDivElement;
@@ -94,20 +68,24 @@ export class HudManager {
   private readonly chLeft: HTMLDivElement;
   private readonly chRight: HTMLDivElement;
   private readonly hitmarkerEl: HTMLDivElement;
-  private readonly headshotLabelEl: HTMLDivElement;
+  private readonly headshotTagEl: HTMLDivElement;
   private readonly damageRingEl: HTMLDivElement;
+  private readonly chevronLeftEl: HTMLDivElement;
+  private readonly chevronRightEl: HTMLDivElement;
   private readonly aseReticleEl: HTMLDivElement;
   private readonly aseProgressCircle: SVGCircleElement;
   private readonly aseLabelEl: HTMLDivElement;
-  private readonly aseBannerEl: HTMLDivElement;
   private readonly interactPromptEl: HTMLDivElement;
 
   private readonly unsubs: Array<() => void> = [];
   private damageArcs: DamageArcInstance[] = [];
   private feedEntries: FeedEntry[] = [];
+
   private lastWeaponId: WeaponId | null = null;
-  private lastMaxGrenades = -1;
+  private lastSecondaryId: WeaponId | null | undefined = undefined;
   private lastGrenades = -1;
+  private lastMaxGrenades = -1;
+  private lastAseActive = false;
   private lastPlayerPos: Vec3 = { x: 0, y: 0, z: 0 };
   private lastPlayerYaw = 0;
 
@@ -120,200 +98,180 @@ export class HudManager {
     this.element = document.createElement('div');
     this.element.className = 'conduit-ui-layer conduit-hud conduit-hidden';
 
-    // Curved sci-fi visor corner accents
-    const visorFrame = document.createElement('div');
-    visorFrame.className = 'conduit-visor-frame';
-    visorFrame.innerHTML = `
-      <div class="conduit-visor-corner tl"></div>
-      <div class="conduit-visor-corner tr"></div>
-      <div class="conduit-visor-corner bl"></div>
-      <div class="conduit-visor-corner br"></div>
-    `;
-    this.element.appendChild(visorFrame);
-
-    // Low-HP vignette, ASE vignette, ADS vignette
+    // Vignettes & SCAR/Sniper Mil-Dot Scope Overlay (ref_11_hud_scar_scope.png)
     this.lowHpVignette = document.createElement('div');
     this.lowHpVignette.className = 'conduit-lowhp-vignette';
+
     const aseVignette = document.createElement('div');
     aseVignette.className = 'conduit-ase-vignette';
-    this.adsVignette = document.createElement('div');
-    this.adsVignette.className = 'conduit-ads-vignette';
-    this.scopeReticleEl = document.createElement('div');
-    this.scopeReticleEl.className = 'conduit-scope-reticle';
-    this.scopeReticleEl.innerHTML = `<svg viewBox="0 0 400 400" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="200" cy="200" r="186" stroke="rgba(10,16,22,0.85)" stroke-width="2.5"/>
-      <path d="M52 200 A148 148 0 0 1 200 52" stroke="rgba(20,30,40,0.65)" stroke-width="1.4"/>
-      <path d="M62 200 A138 138 0 0 1 200 62" stroke="rgba(20,30,40,0.45)" stroke-width="1"/>
-      <line x1="0" y1="200" x2="152" y2="200" stroke="rgba(8,12,16,0.92)" stroke-width="2.6"/>
-      <line x1="248" y1="200" x2="400" y2="200" stroke="rgba(8,12,16,0.92)" stroke-width="2.6"/>
-      <line x1="200" y1="0" x2="200" y2="152" stroke="rgba(8,12,16,0.92)" stroke-width="2.6"/>
-      <line x1="200" y1="248" x2="200" y2="400" stroke="rgba(8,12,16,0.92)" stroke-width="2.6"/>
-      <line x1="152" y1="200" x2="248" y2="200" stroke="rgba(12,18,24,0.85)" stroke-width="1.2"/>
-      <line x1="200" y1="152" x2="200" y2="248" stroke="rgba(12,18,24,0.85)" stroke-width="1.2"/>
-      <rect x="152" y="152" width="96" height="96" stroke="rgba(15,24,32,0.78)" stroke-width="1.3"/>
-      <line x1="168" y1="196" x2="168" y2="204" stroke="#0c1218" stroke-width="1.2"/>
-      <line x1="184" y1="195" x2="184" y2="205" stroke="#0c1218" stroke-width="1.2"/>
-      <line x1="216" y1="195" x2="216" y2="205" stroke="#0c1218" stroke-width="1.2"/>
-      <line x1="232" y1="196" x2="232" y2="204" stroke="#0c1218" stroke-width="1.2"/>
-      <line x1="196" y1="168" x2="204" y2="168" stroke="#0c1218" stroke-width="1.2"/>
-      <line x1="195" y1="184" x2="205" y2="184" stroke="#0c1218" stroke-width="1.2"/>
-      <line x1="195" y1="216" x2="205" y2="216" stroke="#0c1218" stroke-width="1.2"/>
-      <line x1="196" y1="232" x2="204" y2="232" stroke="#0c1218" stroke-width="1.2"/>
-      <circle cx="200" cy="200" r="2.2" fill="#46e6ff"/>
+
+    this.scopeOverlay = document.createElement('div');
+    this.scopeOverlay.className = 'conduit-scope-overlay';
+    this.scopeOverlay.innerHTML = `<svg viewBox="0 0 400 400" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="200" cy="200" r="188" stroke="rgba(8,12,18,0.88)" stroke-width="2.5"/>
+      <path d="M52 200 A148 148 0 0 1 200 52" stroke="rgba(22,34,48,0.72)" stroke-width="1.4"/>
+      <path d="M64 200 A136 136 0 0 1 200 64" stroke="rgba(22,34,48,0.48)" stroke-width="1"/>
+      <line x1="0" y1="200" x2="146" y2="200" stroke="rgba(6,10,14,0.95)" stroke-width="2.6"/>
+      <line x1="254" y1="200" x2="400" y2="200" stroke="rgba(6,10,14,0.95)" stroke-width="2.6"/>
+      <line x1="200" y1="0" x2="200" y2="146" stroke="rgba(6,10,14,0.95)" stroke-width="2.6"/>
+      <line x1="200" y1="254" x2="200" y2="400" stroke="rgba(6,10,14,0.95)" stroke-width="2.6"/>
+      <line x1="146" y1="200" x2="254" y2="200" stroke="rgba(10,16,22,0.85)" stroke-width="1.2"/>
+      <line x1="200" y1="146" x2="200" y2="254" stroke="rgba(10,16,22,0.85)" stroke-width="1.2"/>
+      <rect x="146" y="146" width="108" height="108" stroke="rgba(14,22,30,0.8)" stroke-width="1.3"/>
+      <line x1="164" y1="196" x2="164" y2="204" stroke="#0B1016" stroke-width="1.2"/>
+      <line x1="182" y1="195" x2="182" y2="205" stroke="#0B1016" stroke-width="1.2"/>
+      <line x1="218" y1="195" x2="218" y2="205" stroke="#0B1016" stroke-width="1.2"/>
+      <line x1="236" y1="196" x2="236" y2="204" stroke="#0B1016" stroke-width="1.2"/>
+      <line x1="196" y1="164" x2="204" y2="164" stroke="#0B1016" stroke-width="1.2"/>
+      <line x1="195" y1="182" x2="205" y2="182" stroke="#0B1016" stroke-width="1.2"/>
+      <line x1="195" y1="218" x2="205" y2="218" stroke="#0B1016" stroke-width="1.2"/>
+      <line x1="196" y1="236" x2="204" y2="236" stroke="#0B1016" stroke-width="1.2"/>
+      <circle cx="200" cy="200" r="2" fill="#FF3A3A"/>
     </svg>`;
-    this.element.append(this.lowHpVignette, aseVignette, this.adsVignette, this.scopeReticleEl);
+    this.element.append(this.lowHpVignette, aseVignette, this.scopeOverlay);
 
-    // ---- TOP-LEFT: Health, Grenades, Conduit Status Feed ----
-    const topLeft = document.createElement('div');
-    topLeft.className = 'conduit-top-left';
+    // ---- TOP-LEFT CLUSTER (ref_08, ref_10) ----
+    const tl = document.createElement('div');
+    tl.className = 'conduit-hud-tl';
 
-    const healthCapsule = document.createElement('div');
-    healthCapsule.className = 'conduit-capsule conduit-health-capsule';
-    const healthTrack = document.createElement('div');
-    healthTrack.className = 'conduit-health-track';
-    this.healthFill = document.createElement('div');
-    this.healthFill.className = 'conduit-health-fill';
-    healthTrack.appendChild(this.healthFill);
-    this.healthVal = document.createElement('div');
-    this.healthVal.className = 'conduit-health-value';
-    this.healthVal.textContent = '100';
-    healthCapsule.append(healthTrack, this.healthVal);
+    const hpCapsule = document.createElement('div');
+    hpCapsule.className = 'conduit-hud-box conduit-hp-capsule';
+    const hpTrack = document.createElement('div');
+    hpTrack.className = 'conduit-hp-track';
+    this.hpFill = document.createElement('div');
+    this.hpFill.className = 'conduit-hp-fill';
+    hpTrack.appendChild(this.hpFill);
+    hpCapsule.appendChild(hpTrack);
 
     const grenadeCapsule = document.createElement('div');
-    grenadeCapsule.className = 'conduit-capsule conduit-grenade-capsule';
-    this.grenadeIconsWrap = document.createElement('div');
-    this.grenadeIconsWrap.className = 'conduit-grenade-icons';
-    const grenadeKey = document.createElement('span');
-    grenadeKey.className = 'conduit-key-hint';
-    grenadeKey.textContent = 'G';
-    grenadeCapsule.append(this.grenadeIconsWrap, grenadeKey);
+    grenadeCapsule.className = 'conduit-hud-box conduit-grenade-capsule';
+    this.grenadeActiveEl = document.createElement('div');
+    this.grenadeActiveEl.className = 'conduit-grenade-active';
+    this.grenadeReserveEl = document.createElement('div');
+    this.grenadeReserveEl.className = 'conduit-grenade-reserve';
+    grenadeCapsule.append(this.grenadeActiveEl, this.grenadeReserveEl);
 
-    this.statusFeedEl = document.createElement('div');
-    this.statusFeedEl.className = 'conduit-status-feed';
+    this.eventFeedEl = document.createElement('div');
+    this.eventFeedEl.className = 'conduit-event-feed';
 
-    topLeft.append(healthCapsule, grenadeCapsule, this.statusFeedEl);
-    this.element.appendChild(topLeft);
+    tl.append(hpCapsule, grenadeCapsule, this.eventFeedEl);
+    this.element.appendChild(tl);
 
-    // ---- TOP-CENTER: Objective Banner & Zone ----
-    const topCenter = document.createElement('div');
-    topCenter.className = 'conduit-top-center';
-    const objBanner = document.createElement('div');
-    objBanner.className = 'conduit-objective-banner';
+    // ---- TOP-CENTER MINIMALIST OBJECTIVE STRIP ----
+    const tc = document.createElement('div');
+    tc.className = 'conduit-hud-tc';
 
-    const zoneRow = document.createElement('div');
-    zoneRow.className = 'conduit-zone-row';
-    this.zoneNameEl = document.createElement('span');
-    this.zoneNameEl.textContent = 'REAGAN NATIONAL AIRPORT';
-    const sep = document.createElement('span');
-    sep.className = 'conduit-zone-sep';
-    sep.textContent = '//';
-    this.diskBadgeEl = document.createElement('span');
-    this.diskBadgeEl.className = 'conduit-disk-badge';
-    this.diskBadgeEl.textContent = 'DISKS 0/3';
-    zoneRow.append(this.zoneNameEl, sep, this.diskBadgeEl);
+    this.zoneEl = document.createElement('div');
+    this.zoneEl.className = 'conduit-hud-zone';
+    this.zoneEl.textContent = 'REAGAN NATIONAL AIRPORT';
 
-    this.objectiveRowEl = document.createElement('div');
-    this.objectiveRowEl.className = 'conduit-objective-row';
-    const diamond = document.createElement('span');
-    diamond.className = 'conduit-objective-diamond';
-    this.objectiveTitleEl = document.createElement('span');
-    this.objectiveTitleEl.className = 'conduit-objective-title';
-    this.objectiveTitleEl.textContent = 'Infiltrate Terminal Security';
-    this.objectiveDistEl = document.createElement('span');
-    this.objectiveDistEl.className = 'conduit-objective-dist';
-    this.objectiveDistEl.textContent = '--m';
-    this.objectiveRowEl.append(diamond, this.objectiveTitleEl, this.objectiveDistEl);
+    this.objLineEl = document.createElement('div');
+    this.objLineEl.className = 'conduit-hud-obj-line';
+    this.objTitleEl = document.createElement('span');
+    this.objDistEl = document.createElement('span');
+    this.objDistEl.className = 'conduit-hud-obj-dist';
+    this.objLineEl.append(this.objTitleEl, this.objDistEl);
 
-    objBanner.append(zoneRow, this.objectiveRowEl);
-    topCenter.appendChild(objBanner);
-    this.element.appendChild(topCenter);
+    this.disksEl = document.createElement('div');
+    this.disksEl.className = 'conduit-hud-disks conduit-hidden';
 
-    // ---- TOP-RIGHT: Weapon Icon & 7-Segment Ammo ----
-    const topRight = document.createElement('div');
-    topRight.className = 'conduit-top-right';
+    tc.append(this.zoneEl, this.objLineEl, this.disksEl);
+    this.element.appendChild(tc);
 
-    const weaponCapsule = document.createElement('div');
-    weaponCapsule.className = 'conduit-capsule conduit-weapon-capsule';
+    // ---- TOP-RIGHT WEAPON & 7-SEG LED + SECONDARY DOCK (ref_08, ref_09, ref_12) ----
+    const tr = document.createElement('div');
+    tr.className = 'conduit-hud-tr';
 
-    const weaponHeader = document.createElement('div');
-    weaponHeader.className = 'conduit-weapon-header';
-    this.weaponIconEl = document.createElement('div');
-    this.weaponIconEl.className = 'conduit-weapon-icon';
-    this.weaponNameEl = document.createElement('div');
-    this.weaponNameEl.className = 'conduit-weapon-name';
-    this.weaponNameEl.textContent = 'USP45';
-    weaponHeader.append(this.weaponIconEl, this.weaponNameEl);
+    this.weaponBoxEl = document.createElement('div');
+    this.weaponBoxEl.className = 'conduit-hud-box conduit-weapon-box';
 
-    const ammoRow = document.createElement('div');
-    ammoRow.className = 'conduit-ammo-row';
+    this.weaponSilEl = document.createElement('div');
+    this.weaponSilEl.className = 'conduit-weapon-sil';
+
+    this.ammoLedRowEl = document.createElement('div');
+    this.ammoLedRowEl.className = 'conduit-ammo-led-row';
 
     this.ammoMagWrap = document.createElement('div');
-    this.ammoMagWrap.className = 'conduit-lcd-box conduit-ammo-mag';
+    this.ammoMagWrap.className = 'conduit-led-slot conduit-led-mag';
     const magGhost = document.createElement('span');
-    magGhost.className = 'conduit-lcd-ghost';
+    magGhost.className = 'conduit-led-ghost';
     magGhost.textContent = '888';
     this.ammoMagLive = document.createElement('span');
-    this.ammoMagLive.className = 'conduit-lcd-live';
-    this.ammoMagLive.textContent = '12';
+    this.ammoMagLive.className = 'conduit-led-live';
+    this.ammoMagLive.textContent = '18';
     this.ammoMagWrap.append(magGhost, this.ammoMagLive);
 
-    const reservePill = document.createElement('div');
-    reservePill.className = 'conduit-ammo-reserve-pill';
-    const reserveBox = document.createElement('div');
-    reserveBox.className = 'conduit-lcd-box conduit-ammo-reserve';
+    const resPill = document.createElement('div');
+    resPill.className = 'conduit-led-res-pill';
+    const resSlot = document.createElement('div');
+    resSlot.className = 'conduit-led-slot conduit-led-res';
     const resGhost = document.createElement('span');
-    resGhost.className = 'conduit-lcd-ghost';
+    resGhost.className = 'conduit-led-ghost';
     resGhost.textContent = '888';
-    this.ammoReserveLive = document.createElement('span');
-    this.ammoReserveLive.className = 'conduit-lcd-live';
-    this.ammoReserveLive.textContent = '72';
-    reserveBox.append(resGhost, this.ammoReserveLive);
-    reservePill.appendChild(reserveBox);
+    this.ammoResLive = document.createElement('span');
+    this.ammoResLive.className = 'conduit-led-live';
+    this.ammoResLive.textContent = '90';
+    resSlot.append(resGhost, this.ammoResLive);
+    resPill.appendChild(resSlot);
 
-    ammoRow.append(this.ammoMagWrap, reservePill);
+    this.ammoLedRowEl.append(this.ammoMagWrap, resPill);
 
-    this.reloadTrack = document.createElement('div');
-    this.reloadTrack.className = 'conduit-reload-bar-track';
-    this.reloadFill = document.createElement('div');
-    this.reloadFill.className = 'conduit-reload-bar-fill';
-    this.reloadTrack.appendChild(this.reloadFill);
+    this.reloadHairlineEl = document.createElement('div');
+    this.reloadHairlineEl.className = 'conduit-reload-hairline';
+    this.reloadHairlineFill = document.createElement('div');
+    this.reloadHairlineFill.className = 'conduit-reload-hairline-fill';
+    this.reloadHairlineEl.appendChild(this.reloadHairlineFill);
 
-    weaponCapsule.append(weaponHeader, ammoRow, this.reloadTrack);
+    // ASE charge track (shown only when ASE active)
+    this.aseBarWrapEl = document.createElement('div');
+    this.aseBarWrapEl.className = 'conduit-ase-bar-wrap conduit-hidden';
+    const aseBarLbl = document.createElement('div');
+    aseBarLbl.className = 'conduit-ase-bar-label';
+    aseBarLbl.textContent = 'ASE ACTIVE';
+    const aseBarTrack = document.createElement('div');
+    aseBarTrack.className = 'conduit-ase-bar-track';
+    this.aseBarFillEl = document.createElement('div');
+    this.aseBarFillEl.className = 'conduit-ase-bar-fill';
+    aseBarTrack.appendChild(this.aseBarFillEl);
+    this.aseBarWrapEl.append(aseBarLbl, aseBarTrack);
 
-    const subRow = document.createElement('div');
-    subRow.className = 'conduit-weapon-subrow';
-    this.reloadAlertEl = document.createElement('span');
-    this.reloadAlertEl.className = 'conduit-reload-alert conduit-hidden';
-    this.reloadAlertEl.textContent = 'RELOAD [R]';
-    this.enemyCountEl = document.createElement('span');
-    this.enemyCountEl.textContent = '[E] ASE SCANNER';
-    subRow.append(this.reloadAlertEl, this.enemyCountEl);
+    this.weaponBoxEl.append(
+      this.weaponSilEl,
+      this.ammoLedRowEl,
+      this.aseBarWrapEl,
+      this.reloadHairlineEl
+    );
 
-    topRight.append(weaponCapsule, subRow);
-    this.element.appendChild(topRight);
+    this.secondaryDockEl = document.createElement('div');
+    this.secondaryDockEl.className = 'conduit-hud-box conduit-secondary-dock';
 
-    // ---- CENTER: Deadzone Box, Dynamic Reticle, Hitmarker, Damage Arcs, ASE ----
-    this.deadzoneBox = document.createElement('div');
-    this.deadzoneBox.className = 'conduit-deadzone-box';
-    const dzTag = document.createElement('div');
-    dzTag.className = 'conduit-deadzone-tag';
-    dzTag.textContent = 'WII DEADZONE';
-    this.deadzoneBox.appendChild(dzTag);
-    this.element.appendChild(this.deadzoneBox);
+    this.reloadHintEl = document.createElement('div');
+    this.reloadHintEl.className = 'conduit-reload-hint conduit-hidden';
+    this.reloadHintEl.textContent = 'RELOAD [R]';
 
+    tr.append(this.weaponBoxEl, this.secondaryDockEl, this.reloadHintEl);
+    this.element.appendChild(tr);
+
+    // ---- CENTER: Damage Ring, Off-screen Chevrons, Crosshair, Hitmarker, ASE ----
     this.damageRingEl = document.createElement('div');
     this.damageRingEl.className = 'conduit-damage-ring';
     this.element.appendChild(this.damageRingEl);
 
-    this.reticleAnchor = document.createElement('div');
-    this.reticleAnchor.className = 'conduit-reticle-anchor';
+    this.chevronLeftEl = document.createElement('div');
+    this.chevronLeftEl.className = 'conduit-edge-chevron left';
+    this.chevronLeftEl.textContent = '<';
+    this.chevronRightEl = document.createElement('div');
+    this.chevronRightEl.className = 'conduit-edge-chevron right';
+    this.chevronRightEl.textContent = '>';
+    this.element.append(this.chevronLeftEl, this.chevronRightEl);
+
+    const centerAnchor = document.createElement('div');
+    centerAnchor.className = 'conduit-center-anchor';
 
     this.crosshairEl = document.createElement('div');
     this.crosshairEl.className = 'conduit-crosshair';
     this.chRing = document.createElement('div');
     this.chRing.className = 'conduit-ch-ring';
-    const chDot = document.createElement('div');
-    chDot.className = 'conduit-ch-dot';
     this.chTop = document.createElement('div');
     this.chTop.className = 'conduit-ch-tick top';
     this.chBottom = document.createElement('div');
@@ -322,80 +280,60 @@ export class HudManager {
     this.chLeft.className = 'conduit-ch-tick left';
     this.chRight = document.createElement('div');
     this.chRight.className = 'conduit-ch-tick right';
-    this.crosshairEl.append(
-      this.chRing,
-      chDot,
-      this.chTop,
-      this.chBottom,
-      this.chLeft,
-      this.chRight
-    );
+    this.crosshairEl.append(this.chRing, this.chTop, this.chBottom, this.chLeft, this.chRight);
 
     this.hitmarkerEl = document.createElement('div');
     this.hitmarkerEl.className = 'conduit-hitmarker';
-    this.hitmarkerEl.innerHTML = `<svg viewBox="0 0 36 36" width="34" height="34" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <line x1="6" y1="6" x2="14" y2="14" stroke="#ff3844" stroke-width="2.6" stroke-linecap="round"/>
-      <line x1="30" y1="6" x2="22" y2="14" stroke="#ff3844" stroke-width="2.6" stroke-linecap="round"/>
-      <line x1="6" y1="30" x2="14" y2="22" stroke="#ff3844" stroke-width="2.6" stroke-linecap="round"/>
-      <line x1="30" y1="30" x2="22" y2="22" stroke="#ff3844" stroke-width="2.6" stroke-linecap="round"/>
+    this.hitmarkerEl.innerHTML = `<svg viewBox="0 0 32 32" width="30" height="30" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <line x1="5" y1="5" x2="12" y2="12" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="27" y1="5" x2="20" y2="12" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="5" y1="27" x2="12" y2="20" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="27" y1="27" x2="20" y2="20" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>
     </svg>`;
 
-    this.headshotLabelEl = document.createElement('div');
-    this.headshotLabelEl.className = 'conduit-headshot-label';
-    this.headshotLabelEl.textContent = 'HEADSHOT';
+    this.headshotTagEl = document.createElement('div');
+    this.headshotTagEl.className = 'conduit-headshot-tag';
+    this.headshotTagEl.textContent = 'HEADSHOT';
 
-    // ASE Lock-on Box & Circular Progress Reticle
+    // ASE center scan ring
     this.aseReticleEl = document.createElement('div');
     this.aseReticleEl.className = 'conduit-ase-reticle';
-    const lockBox = document.createElement('div');
-    lockBox.className = 'conduit-ase-lockbox';
     const aseSvgWrap = document.createElement('div');
-    aseSvgWrap.innerHTML = `<svg class="conduit-ase-svg" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <g class="conduit-ase-spin">
-        <circle cx="60" cy="60" r="52" stroke="rgba(86,232,255,0.45)" stroke-width="1.5" stroke-dasharray="10 8"/>
-        <circle cx="60" cy="60" r="34" stroke="rgba(86,232,255,0.35)" stroke-width="1.2" stroke-dasharray="5 5"/>
-      </g>
-      <circle cx="60" cy="60" r="46" stroke="rgba(68,210,255,0.22)" stroke-width="4"/>
-      <circle class="ase-progress-ring" cx="60" cy="60" r="46" stroke="#68f5ff" stroke-width="4" stroke-linecap="round"
+    aseSvgWrap.innerHTML = `<svg viewBox="0 0 116 116" width="116" height="116" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="58" cy="58" r="50" stroke="rgba(116,174,250,0.45)" stroke-width="1.3" stroke-dasharray="8 6"/>
+      <circle cx="58" cy="58" r="44" stroke="rgba(116,174,250,0.22)" stroke-width="3.5"/>
+      <circle class="ase-progress-ring" cx="58" cy="58" r="44" stroke="#84D4FF" stroke-width="3.5" stroke-linecap="round"
         stroke-dasharray="${ASE_RING_CIRCUMFERENCE.toFixed(2)}"
         stroke-dashoffset="${ASE_RING_CIRCUMFERENCE.toFixed(2)}"
-        transform="rotate(-90 60 60)"/>
-      <path d="M38 60C44 51 52 47 60 47C68 47 76 51 82 60C76 69 68 73 60 73C52 73 44 69 38 60Z"
-        stroke="#92f7ff" stroke-width="1.8" fill="rgba(48,225,255,0.12)"/>
-      <circle cx="60" cy="60" r="5" fill="#7cf6ff"/>
+        transform="rotate(-90 58 58)"/>
+      <path d="M38 58 C44 50 51 46 58 46 C65 46 72 50 78 58 C72 66 65 70 58 70 C51 70 44 66 38 58 Z"
+        stroke="#B8E4FF" stroke-width="1.5" fill="rgba(70,145,235,0.14)"/>
+      <circle cx="58" cy="58" r="4.2" fill="#B8E4FF"/>
     </svg>`;
     this.aseProgressCircle = aseSvgWrap.querySelector(
       '.ase-progress-ring'
     ) as SVGCircleElement;
     this.aseLabelEl = document.createElement('div');
     this.aseLabelEl.className = 'conduit-ase-label';
-    this.aseLabelEl.textContent = 'SCANNING...';
-    this.aseReticleEl.append(lockBox, aseSvgWrap, this.aseLabelEl);
+    this.aseReticleEl.append(aseSvgWrap, this.aseLabelEl);
 
-    this.reticleAnchor.append(
+    centerAnchor.append(
       this.crosshairEl,
       this.hitmarkerEl,
-      this.headshotLabelEl,
+      this.headshotTagEl,
       this.aseReticleEl
     );
-    this.element.appendChild(this.reticleAnchor);
-
-    this.aseBannerEl = document.createElement('div');
-    this.aseBannerEl.className = 'conduit-ase-banner';
-    this.aseBannerEl.textContent = 'ASE SPECTRAL SCANNER ACTIVE';
-    this.element.appendChild(this.aseBannerEl);
+    this.element.appendChild(centerAnchor);
 
     this.interactPromptEl = document.createElement('div');
     this.interactPromptEl.className = 'conduit-interact-prompt';
     this.element.appendChild(this.interactPromptEl);
 
-    // ---- BOTTOM-LEFT: Motion Radar & BOTTOM-CENTER: Radio Comms ----
+    // ---- BOTTOM-LEFT RADAR & BOTTOM-CENTER RADIO COMMS ----
     this.radar = new Radar(this.element);
     this.subtitles = new Subtitles(this.element, eventBus);
 
     parent.appendChild(this.element);
-
-    // Subscribe to combat, pickup, mission, and HUD events
     this.bindEvents(eventBus);
   }
 
@@ -411,9 +349,9 @@ export class HudManager {
         this.spawnDamageArc(sourcePosition, intensity);
       }),
       eventBus.on('player:damaged', ({ sourcePosition, amount }) => {
-        this.hurtFlashTimer = Math.min(0.45, Math.max(this.hurtFlashTimer, 0.25));
+        this.hurtFlashTimer = Math.min(0.4, Math.max(this.hurtFlashTimer, 0.24));
         if (sourcePosition) {
-          this.spawnDamageArc(sourcePosition, Math.min(1, amount / 25));
+          this.spawnDamageArc(sourcePosition, Math.min(1, amount / 24));
         }
       }),
       eventBus.on('hud:interact_prompt', ({ text }) => {
@@ -421,7 +359,9 @@ export class HudManager {
       }),
       eventBus.on('mission:objective_updated', ({ objective }) => {
         this.pushFeed(
-          objective.completed ? `Objective Completed` : `Objective Updated: ${objective.title}`,
+          objective.completed
+            ? 'Objective Completed'
+            : `Objective Updated: ${stripEmDashes(objective.title)}`,
           'objective'
         );
       }),
@@ -430,24 +370,24 @@ export class HudManager {
       }),
       eventBus.on('pickup:collected', ({ type, amount, weaponId }) => {
         if (type === 'health_small' || type === 'health_large') {
-          this.pushFeed(`Picked up Health Pack (+${amount})`, 'pickup');
+          this.pushFeed(`Picked up Health Pack (+${amount}).`, 'pickup');
         } else if (type === 'ammo') {
-          this.pushFeed(`Picked up Ammo (+${amount})`, 'pickup');
+          this.pushFeed(`Picked up ammo (+${amount}).`, 'pickup');
         } else if (type === 'grenade') {
-          this.pushFeed(`Picked up Frag Grenade`, 'pickup');
+          this.pushFeed('Picked up Frag Grenade.', 'pickup');
         } else if (type === 'weapon') {
-          this.pushFeed(`Acquired ${(weaponId ?? 'Weapon').toUpperCase()}`, 'pickup');
+          this.pushFeed(`Picked up ${(weaponId ?? 'Weapon').toUpperCase()}.`, 'pickup');
         } else if (type === 'trust_disk') {
-          this.pushFeed('Trust Data Disk Recovered', 'checkpoint');
+          this.pushFeed('Trust Data Disk Recovered.', 'checkpoint');
         }
       }),
       eventBus.on('ase:scan_completed', ({ kind }) => {
         if (kind === 'trust_disk') {
-          this.pushFeed('ASE: Trust Data Disk Decrypted', 'checkpoint');
+          this.pushFeed('Trust Data Disk Decrypted.', 'checkpoint');
         } else if (kind === 'door_lock' || kind === 'security_node') {
-          this.pushFeed('ASE: Security Lock Bypassed', 'checkpoint');
+          this.pushFeed('Security Lock Bypassed.', 'checkpoint');
         } else {
-          this.pushFeed('ASE: Signal Decoded', 'checkpoint');
+          this.pushFeed('ASE Signal Decoded.', 'checkpoint');
         }
       })
     );
@@ -466,12 +406,11 @@ export class HudManager {
     kind: 'objective' | 'checkpoint' | 'pickup' | 'alert' = 'pickup'
   ): void {
     const el = document.createElement('div');
-    el.className = `conduit-feed-item ${kind}`;
-    el.textContent = text;
-    this.statusFeedEl.appendChild(el);
-    this.feedEntries.push({ el, age: 0, duration: 4.0 });
+    el.className = `conduit-feed-line ${kind}`;
+    el.textContent = stripEmDashes(text);
+    this.eventFeedEl.appendChild(el);
+    this.feedEntries.push({ el, age: 0, duration: 4.5 });
 
-    // Keep feed uncluttered (max 4 lines)
     while (this.feedEntries.length > 4) {
       const oldest = this.feedEntries.shift();
       oldest?.el.remove();
@@ -479,27 +418,27 @@ export class HudManager {
   }
 
   public triggerHitmarker(isHeadshot: boolean, killed: boolean): void {
-    this.hitmarkerTimer = isHeadshot || killed ? 0.24 : 0.14;
+    this.hitmarkerTimer = isHeadshot || killed ? 0.16 : 0.1;
     this.hitmarkerEl.classList.add('active');
     this.hitmarkerEl.classList.toggle('headshot', isHeadshot);
 
     const lines = this.hitmarkerEl.querySelectorAll('line');
-    const stroke = isHeadshot ? '#ffd84d' : killed ? '#ff2432' : '#ff4d58';
+    const stroke = isHeadshot ? '#FFD452' : killed ? '#FF3A3A' : '#FFFFFF';
     lines.forEach((line) => line.setAttribute('stroke', stroke));
 
     if (isHeadshot) {
-      this.headshotTimer = 0.55;
-      this.headshotLabelEl.textContent = killed ? 'HEADSHOT KILL' : 'HEADSHOT';
-      this.headshotLabelEl.classList.add('active');
+      this.headshotTimer = 0.45;
+      this.headshotTagEl.textContent = killed ? 'HEADSHOT KILL' : 'HEADSHOT';
+      this.headshotTagEl.classList.add('active');
     }
   }
 
   public spawnDamageArc(sourcePos: Vec3, intensity = 0.8): void {
     const el = document.createElement('div');
     el.className = 'conduit-damage-arc';
-    el.innerHTML = `<svg viewBox="0 0 240 240" width="240" height="240" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M84 22 A104 104 0 0 1 156 22" stroke="#ff2b3a" stroke-width="10" stroke-linecap="round"
-        style="filter: drop-shadow(0 0 10px rgba(255, 36, 52, 0.95));"/>
+    el.innerHTML = `<svg viewBox="0 0 220 220" width="220" height="220" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M76 20 A96 96 0 0 1 144 20" stroke="#FF2424" stroke-width="8.5" stroke-linecap="round"
+        style="filter: drop-shadow(0 0 8px rgba(255, 36, 36, 0.9));"/>
     </svg>`;
     this.damageRingEl.appendChild(el);
 
@@ -507,7 +446,7 @@ export class HudManager {
       el,
       sourcePos: { ...sourcePos },
       age: 0,
-      duration: 1.05,
+      duration: 0.72,
       intensity: Math.min(1, Math.max(0.35, intensity)),
     };
     this.updateDamageArcRotation(arc);
@@ -526,15 +465,13 @@ export class HudManager {
     const cosY = Math.cos(this.lastPlayerYaw);
     const localForward = dx * sinY + dz * cosY;
     const localRight = dx * cosY - dz * sinY;
-    // 0 deg = directly ahead (top of screen), +90 deg = right
-    const angleRad = Math.atan2(localRight, localForward);
-    const angleDeg = (angleRad * 180) / Math.PI;
+    const angleDeg = (Math.atan2(localRight, localForward) * 180) / Math.PI;
     arc.el.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
   }
 
   private setInteractPrompt(text: string | null): void {
     if (text && text.trim().length > 0) {
-      this.interactPromptEl.textContent = text;
+      this.interactPromptEl.textContent = stripEmDashes(text);
       this.interactPromptEl.classList.add('visible');
     } else {
       this.interactPromptEl.classList.remove('visible');
@@ -546,159 +483,193 @@ export class HudManager {
     this.lastPlayerPos = snapshot.playerPosition;
     this.lastPlayerYaw = snapshot.playerYaw;
 
-    // 1. Health & Low-HP Vignette
+    // 1. Health Bar (ref_08 emerald -> amber <45% -> red <25%)
     const maxHp = Math.max(1, snapshot.maxHealth);
     const hpPct = Math.max(0, Math.min(100, (snapshot.health / maxHp) * 100));
-    this.healthFill.style.width = `${hpPct.toFixed(1)}%`;
-    this.healthFill.classList.toggle('warn', hpPct < 50 && hpPct >= 25);
-    this.healthFill.classList.toggle('critical', hpPct < 25);
-    this.healthVal.textContent = `${Math.ceil(Math.max(0, snapshot.health))}`;
+    this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
+    this.hpFill.classList.toggle('warn', hpPct < 45 && hpPct >= 25);
+    this.hpFill.classList.toggle('critical', hpPct < 25);
 
-    const isLowHp = hpPct <= 30;
-    this.element.classList.toggle('low-hp', isLowHp);
-    const lowHpAlpha = isLowHp ? ((30 - hpPct) / 30) * 0.85 + 0.15 : 0;
-    const hurtAlpha = this.hurtFlashTimer > 0 ? Math.min(0.65, this.hurtFlashTimer * 1.8) : 0;
+    const isLowHp = hpPct < 30;
+    const lowHpAlpha = isLowHp ? ((30 - hpPct) / 30) * 0.8 + 0.12 : 0;
+    const hurtAlpha = this.hurtFlashTimer > 0 ? Math.min(0.6, this.hurtFlashTimer * 1.7) : 0;
     this.lowHpVignette.style.opacity = `${Math.max(lowHpAlpha, hurtAlpha).toFixed(2)}`;
-    this.lowHpVignette.classList.toggle('pulsing', hpPct > 0 && hpPct <= 25);
+    this.lowHpVignette.classList.toggle('pulsing', hpPct > 0 && hpPct < 25);
 
-    // 2. Grenades
-    const maxGrenades = Math.max(1, Math.min(6, snapshot.maxGrenades));
+    // 2. Split Grenade Belt (1 active left cell + up to 4 reserve right icons = 5 max)
+    const maxGrenades = Math.max(1, Math.min(5, snapshot.maxGrenades));
     if (maxGrenades !== this.lastMaxGrenades || snapshot.grenades !== this.lastGrenades) {
       this.lastMaxGrenades = maxGrenades;
       this.lastGrenades = snapshot.grenades;
+      const hasActive = snapshot.grenades > 0;
+      this.grenadeActiveEl.innerHTML = `<div class="conduit-grenade-svg${hasActive ? '' : ' empty'}">${GRENADE_ICON_SVG}</div>`;
+
+      const reserveSlots = Math.max(0, maxGrenades - 1);
+      const reserveHeld = Math.max(0, snapshot.grenades - 1);
       let html = '';
-      for (let i = 0; i < maxGrenades; i++) {
-        const empty = i >= snapshot.grenades ? ' empty' : '';
-        html += `<div class="conduit-grenade-icon${empty}">${GRENADE_SVG}</div>`;
+      for (let i = 0; i < reserveSlots; i++) {
+        const empty = i >= reserveHeld ? ' empty' : '';
+        html += `<div class="conduit-grenade-svg small${empty}">${GRENADE_ICON_SVG}</div>`;
       }
-      this.grenadeIconsWrap.innerHTML = html;
+      this.grenadeReserveEl.innerHTML = html;
     }
 
-    // 3. Objective Banner & Zone
-    this.zoneNameEl.textContent = snapshot.zoneName.toUpperCase();
-    this.diskBadgeEl.textContent = `DISKS ${snapshot.trustDisksFound}/${snapshot.trustDisksTotal}`;
+    // 3. Minimalist Top-Center Objective Line + Off-screen Amber Chevrons
+    this.zoneEl.textContent = stripEmDashes(snapshot.zoneName).toUpperCase();
     if (snapshot.objective) {
-      this.objectiveRowEl.classList.remove('conduit-hidden');
-      this.objectiveTitleEl.textContent = snapshot.objective.title;
+      this.objLineEl.classList.remove('conduit-hidden');
+      this.objTitleEl.textContent = stripEmDashes(snapshot.objective.title);
+      let distMeters: number | null = null;
       if (snapshot.objective.distanceMeters !== undefined) {
-        this.objectiveDistEl.textContent = `${Math.max(0, Math.round(snapshot.objective.distanceMeters))}M`;
-        this.objectiveDistEl.classList.remove('conduit-hidden');
+        distMeters = Math.max(0, Math.round(snapshot.objective.distanceMeters));
       } else if (snapshot.objective.targetPosition) {
-        const dx = snapshot.objective.targetPosition.x - snapshot.playerPosition.x;
-        const dy = snapshot.objective.targetPosition.y - snapshot.playerPosition.y;
-        const dz = snapshot.objective.targetPosition.z - snapshot.playerPosition.z;
-        const dist = Math.round(Math.hypot(dx, dy, dz));
-        this.objectiveDistEl.textContent = `${dist}M`;
-        this.objectiveDistEl.classList.remove('conduit-hidden');
+        const tp = snapshot.objective.targetPosition;
+        distMeters = Math.round(
+          Math.hypot(
+            tp.x - snapshot.playerPosition.x,
+            tp.y - snapshot.playerPosition.y,
+            tp.z - snapshot.playerPosition.z
+          )
+        );
+      }
+
+      if (distMeters !== null) {
+        this.objDistEl.textContent = `| ${distMeters}m`;
+        this.objDistEl.classList.remove('conduit-hidden');
       } else {
-        this.objectiveDistEl.classList.add('conduit-hidden');
+        this.objDistEl.classList.add('conduit-hidden');
+      }
+
+      // Off-screen left/right amber chevron (ref_11, ref_12)
+      if (snapshot.objective.targetPosition && (distMeters === null || distMeters > 4)) {
+        const tp = snapshot.objective.targetPosition;
+        const dx = tp.x - snapshot.playerPosition.x;
+        const dz = tp.z - snapshot.playerPosition.z;
+        const sinY = Math.sin(snapshot.playerYaw);
+        const cosY = Math.cos(snapshot.playerYaw);
+        const localForward = dx * sinY + dz * cosY;
+        const localRight = dx * cosY - dz * sinY;
+        const relAngle = Math.atan2(localRight, localForward);
+        const offScreen = Math.abs(relAngle) > 0.72;
+        this.chevronLeftEl.classList.toggle('visible', offScreen && relAngle < 0);
+        this.chevronRightEl.classList.toggle('visible', offScreen && relAngle > 0);
+      } else {
+        this.chevronLeftEl.classList.remove('visible');
+        this.chevronRightEl.classList.remove('visible');
       }
     } else {
-      this.objectiveRowEl.classList.add('conduit-hidden');
+      this.objLineEl.classList.add('conduit-hidden');
+      this.chevronLeftEl.classList.remove('visible');
+      this.chevronRightEl.classList.remove('visible');
     }
 
-    // 4. Weapon Icon & 7-Segment Ammo Counter
-    const effectiveWeaponId: WeaponId = snapshot.ase.active ? 'ase' : snapshot.weaponId;
+    const showDisks = snapshot.ase.active || snapshot.trustDisksFound > 0;
+    this.disksEl.classList.toggle('conduit-hidden', !showDisks);
+    if (showDisks) {
+      this.disksEl.textContent = `TRUST DISKS ${snapshot.trustDisksFound}/${snapshot.trustDisksTotal}`;
+    }
+
+    // 4. Top-Right Active Weapon / ASE Mode + Docked Secondary Slot
+    const aseActive = snapshot.ase.active;
+    if (aseActive !== this.lastAseActive) {
+      this.lastAseActive = aseActive;
+      this.weaponBoxEl.classList.toggle('ase-mode', aseActive);
+      this.ammoLedRowEl.classList.toggle('conduit-hidden', aseActive);
+      this.aseBarWrapEl.classList.toggle('conduit-hidden', !aseActive);
+      this.secondaryDockEl.classList.toggle('conduit-hidden', aseActive);
+      this.element.classList.toggle('ase-active', aseActive);
+    }
+
+    const effectiveWeaponId: WeaponId = aseActive ? 'ase' : snapshot.weaponId;
     if (effectiveWeaponId !== this.lastWeaponId) {
       this.lastWeaponId = effectiveWeaponId;
-      this.weaponIconEl.innerHTML = WEAPON_SVGS[effectiveWeaponId] ?? WEAPON_SVGS.usp45;
+      this.weaponSilEl.innerHTML =
+        WEAPON_SILHOUETTES[effectiveWeaponId] ?? WEAPON_SILHOUETTES.usp45;
+      this.weaponSilEl.style.width = aseActive ? '44px' : '100%';
     }
-    this.weaponNameEl.textContent = snapshot.ase.active
-      ? 'ALL-SEEING EYE'
-      : snapshot.weaponName;
 
-    if (snapshot.ase.active) {
-      this.ammoMagLive.textContent = 'ASE';
-      this.ammoReserveLive.textContent = '---';
-      this.ammoMagWrap.classList.remove('low');
-      this.reloadAlertEl.classList.add('conduit-hidden');
+    if (aseActive) {
+      this.aseBarFillEl.style.width = `${Math.round(
+        Math.max(0.18, snapshot.ase.scanning ? snapshot.ase.progress : 1) * 100
+      )}%`;
+      this.reloadHintEl.classList.add('conduit-hidden');
+      this.reloadHairlineEl.classList.remove('active');
     } else {
       this.ammoMagLive.textContent = `${snapshot.ammoInMag}`;
-      this.ammoReserveLive.textContent = `${snapshot.ammoReserve}`;
+      this.ammoResLive.textContent = `${snapshot.ammoReserve}`;
       const lowAmmo =
-        snapshot.magSize > 0 && snapshot.ammoInMag <= Math.ceil(snapshot.magSize * 0.25);
+        snapshot.magSize > 0 && snapshot.ammoInMag <= Math.ceil(snapshot.magSize * 0.2);
       this.ammoMagWrap.classList.toggle('low', lowAmmo);
-      this.reloadAlertEl.classList.toggle(
+      this.reloadHintEl.classList.toggle(
         'conduit-hidden',
         !lowAmmo || snapshot.isReloading || snapshot.ammoReserve <= 0
       );
-    }
+      this.reloadHintEl.textContent = snapshot.gamepadConnected ? 'RELOAD [X]' : 'RELOAD [R]';
 
-    this.reloadTrack.classList.toggle('active', snapshot.isReloading);
-    if (snapshot.isReloading) {
-      this.reloadFill.style.width = `${Math.max(0, Math.min(100, snapshot.reloadProgress * 100)).toFixed(1)}%`;
-    }
-
-    this.enemyCountEl.textContent =
-      snapshot.enemiesRemaining > 0
-        ? `HOSTILES: ${snapshot.enemiesRemaining}`
-        : '[E] ASE SCANNER';
-
-    // 5. Dynamic Crosshair & Wii Deadzone Box
-    const isWii = snapshot.aimMode === 'wii-deadzone';
-    this.deadzoneBox.classList.toggle('visible', isWii);
-    if (isWii) {
-      this.deadzoneBox.style.width = `${Math.round(snapshot.deadzoneWidth * 100)}vw`;
-      this.deadzoneBox.style.height = `${Math.round(snapshot.deadzoneHeight * 100)}vh`;
-    }
-
-    const rxPct = Math.max(4, Math.min(96, 50 + snapshot.reticleX * 50));
-    const ryPct = Math.max(4, Math.min(96, 50 + snapshot.reticleY * 50));
-    this.reticleAnchor.style.left = `${rxPct.toFixed(2)}%`;
-    this.reticleAnchor.style.top = `${ryPct.toFixed(2)}%`;
-
-    const spreadNorm = Math.max(0, Math.min(1.5, snapshot.crosshairSpread));
-    const ringSize = Math.round((snapshot.isAds ? 16 : 24) + spreadNorm * 34);
-    const tickOffset = Math.round(ringSize / 2 + 2);
-    this.chRing.style.width = `${ringSize}px`;
-    this.chRing.style.height = `${ringSize}px`;
-    this.chRing.style.borderColor = snapshot.ase.active
-      ? 'rgba(84, 244, 255, 0.85)'
-      : 'rgba(235, 248, 255, 0.72)';
-
-    this.chTop.style.transform = `translateY(${-tickOffset - 9}px)`;
-    this.chBottom.style.transform = `translateY(${tickOffset}px)`;
-    this.chLeft.style.transform = `translateX(${-tickOffset - 9}px)`;
-    this.chRight.style.transform = `translateX(${tickOffset}px)`;
-
-    // ADS vignette & SCAR/Sniper mil-dot scope overlay
-    const scopedAds =
-      snapshot.isAds &&
-      !snapshot.ase.active &&
-      (snapshot.weaponId === 'sniper' || snapshot.weaponId === 'scar');
-    this.adsVignette.classList.toggle('active', snapshot.isAds && !snapshot.ase.active);
-    this.adsVignette.classList.toggle(
-      'sniper-scope',
-      snapshot.isAds && snapshot.weaponId === 'sniper' && !snapshot.ase.active
-    );
-    this.scopeReticleEl.classList.toggle('active', scopedAds);
-
-    // 6. ASE Overlay & Scan Reticle
-    const aseActive = snapshot.ase.active;
-    this.element.classList.toggle('ase-active', aseActive);
-    this.crosshairEl.classList.toggle('conduit-hidden', aseActive || scopedAds);
-    this.aseReticleEl.classList.toggle('visible', aseActive);
-
-    if (aseActive) {
-      const locked = Boolean(snapshot.ase.targetId || snapshot.ase.scanning);
-      this.aseReticleEl.classList.toggle('locked', locked);
-      const progress = Math.max(0, Math.min(1, snapshot.ase.progress));
-      const dashOffset = ASE_RING_CIRCUMFERENCE * (1 - progress);
-      this.aseProgressCircle.setAttribute('stroke-dashoffset', dashOffset.toFixed(2));
-
-      if (snapshot.ase.scanning && snapshot.ase.targetLabel) {
-        this.aseLabelEl.textContent = `${snapshot.ase.targetLabel} // ${Math.round(progress * 100)}%`;
-      } else if (snapshot.ase.targetLabel) {
-        this.aseLabelEl.textContent = `LOCK: ${snapshot.ase.targetLabel} [HOLD LMB]`;
-      } else {
-        this.aseLabelEl.textContent = 'SWEEP AREA FOR SIGNATURES';
+      this.reloadHairlineEl.classList.toggle('active', snapshot.isReloading);
+      if (snapshot.isReloading) {
+        this.reloadHairlineFill.style.width = `${Math.max(
+          0,
+          Math.min(100, snapshot.reloadProgress * 100)
+        ).toFixed(1)}%`;
       }
 
-      const hiddenCount = snapshot.ase.nearbyHiddenCount;
-      this.aseBannerEl.textContent =
-        hiddenCount > 0
-          ? `ASE SPECTRAL SCANNER // ${hiddenCount} ANOMAL${hiddenCount === 1 ? 'Y' : 'IES'} DETECTED`
-          : 'ASE SPECTRAL SCANNER ACTIVE // [E] HOLSTER';
+      // Docked secondary holstered weapon
+      const secId = snapshot.secondaryWeaponId ?? null;
+      if (secId !== this.lastSecondaryId) {
+        this.lastSecondaryId = secId;
+        if (secId && WEAPON_SILHOUETTES[secId]) {
+          this.secondaryDockEl.innerHTML = WEAPON_SILHOUETTES[secId];
+          this.secondaryDockEl.classList.remove('conduit-hidden');
+        } else {
+          this.secondaryDockEl.innerHTML = '';
+          this.secondaryDockEl.classList.add('conduit-hidden');
+        }
+      }
+    }
+
+    // 5. CoD / Conduit Reticle (fades cleanly to 0 during iron-sight ADS) + SCAR/Sniper Scope
+    const adsProgress = Math.max(0, Math.min(1, snapshot.adsProgress ?? (snapshot.isAds ? 1 : 0)));
+    const isScopedWeapon = snapshot.weaponId === 'scar' || snapshot.weaponId === 'sniper';
+    const scopeActive = !aseActive && isScopedWeapon && adsProgress > 0.72;
+    this.scopeOverlay.classList.toggle('active', scopeActive);
+
+    const crosshairAlpha = aseActive
+      ? 0
+      : Math.max(0, 1 - adsProgress * 2.6);
+    this.crosshairEl.style.opacity = crosshairAlpha.toFixed(2);
+    this.crosshairEl.classList.toggle('conduit-hidden', aseActive || scopeActive);
+
+    if (crosshairAlpha > 0.02) {
+      const spreadNorm = Math.max(0, Math.min(1.4, snapshot.crosshairSpread));
+      const sprintBoost = (snapshot.sprintProgress ?? 0) * 10;
+      const ringSize = Math.round(18 + spreadNorm * 28 + sprintBoost);
+      const tickOffset = Math.round(ringSize / 2 + 2);
+      this.chRing.style.width = `${ringSize}px`;
+      this.chRing.style.height = `${ringSize}px`;
+      this.chTop.style.transform = `translateY(${-tickOffset - 7}px)`;
+      this.chBottom.style.transform = `translateY(${tickOffset}px)`;
+      this.chLeft.style.transform = `translateX(${-tickOffset - 7}px)`;
+      this.chRight.style.transform = `translateX(${tickOffset}px)`;
+    }
+
+    // 6. ASE Center Scan Ring
+    this.aseReticleEl.classList.toggle('visible', aseActive);
+    if (aseActive) {
+      const progress = Math.max(0, Math.min(1, snapshot.ase.progress));
+      this.aseProgressCircle.setAttribute(
+        'stroke-dashoffset',
+        (ASE_RING_CIRCUMFERENCE * (1 - progress)).toFixed(2)
+      );
+      if (snapshot.ase.scanning && snapshot.ase.targetLabel) {
+        this.aseLabelEl.textContent = `${stripEmDashes(snapshot.ase.targetLabel)} ${Math.round(progress * 100)}%`;
+      } else if (snapshot.ase.targetLabel) {
+        this.aseLabelEl.textContent = stripEmDashes(snapshot.ase.targetLabel);
+      } else if (snapshot.ase.nearbyHiddenCount > 0) {
+        this.aseLabelEl.textContent = `${snapshot.ase.nearbyHiddenCount} SIGNAL${snapshot.ase.nearbyHiddenCount === 1 ? '' : 'S'} DETECTED`;
+      } else {
+        this.aseLabelEl.textContent = 'ASE SCANNING';
+      }
     }
 
     // 7. Interact Prompt
@@ -706,7 +677,6 @@ export class HudManager {
   }
 
   public update(dt: number): void {
-    // Update hitmarker decay
     if (this.hitmarkerTimer > 0) {
       this.hitmarkerTimer -= dt;
       if (this.hitmarkerTimer <= 0) {
@@ -717,7 +687,7 @@ export class HudManager {
     if (this.headshotTimer > 0) {
       this.headshotTimer -= dt;
       if (this.headshotTimer <= 0) {
-        this.headshotLabelEl.classList.remove('active');
+        this.headshotTagEl.classList.remove('active');
       }
     }
 
@@ -725,7 +695,6 @@ export class HudManager {
       this.hurtFlashTimer = Math.max(0, this.hurtFlashTimer - dt);
     }
 
-    // Update directional damage arcs (re-rotate as player turns!)
     for (let i = this.damageArcs.length - 1; i >= 0; i--) {
       const arc = this.damageArcs[i];
       arc.age += dt;
@@ -734,12 +703,10 @@ export class HudManager {
         this.damageArcs.splice(i, 1);
       } else {
         this.updateDamageArcRotation(arc);
-        const alpha = (1 - arc.age / arc.duration) * arc.intensity;
-        arc.el.style.opacity = alpha.toFixed(2);
+        arc.el.style.opacity = ((1 - arc.age / arc.duration) * arc.intensity).toFixed(2);
       }
     }
 
-    // Update status feed fading
     for (let i = this.feedEntries.length - 1; i >= 0; i--) {
       const entry = this.feedEntries[i];
       entry.age += dt;
@@ -747,14 +714,10 @@ export class HudManager {
         entry.el.remove();
         this.feedEntries.splice(i, 1);
       } else if (entry.age > entry.duration - 0.6) {
-        entry.el.style.opacity = Math.max(
-          0,
-          (entry.duration - entry.age) / 0.6
-        ).toFixed(2);
+        entry.el.style.opacity = Math.max(0, (entry.duration - entry.age) / 0.6).toFixed(2);
       }
     }
 
-    // Update Radar & Radio Subtitles
     if (this.lastSnapshot) {
       this.radar.update(
         dt,
@@ -777,7 +740,9 @@ export class HudManager {
     this.headshotTimer = 0;
     this.hurtFlashTimer = 0;
     this.hitmarkerEl.classList.remove('active', 'headshot');
-    this.headshotLabelEl.classList.remove('active');
+    this.headshotTagEl.classList.remove('active');
+    this.chevronLeftEl.classList.remove('visible');
+    this.chevronRightEl.classList.remove('visible');
   }
 
   public dispose(): void {

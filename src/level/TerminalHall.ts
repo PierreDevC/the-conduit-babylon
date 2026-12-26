@@ -6,20 +6,30 @@ import {
   createTicketKiosk,
 } from '../assets';
 import {
+  addWallTrimRun,
   createArchBox,
+  createArchitecturalColumn,
+  createArchitecturalPlanter,
   createBacklitAdKiosk,
+  createConcreteBollard,
   createDoorwayBulkhead,
+  createHvacCeilingVent,
   createOverheadSign,
+  createRecessedLightFixture,
   createSlidingSecurityDoor,
+  createTrashReceptacle,
+  createVelvetStanchionLine,
   getOrCreateCustomSignMaterial,
+  getWoodPanelMaterial,
   LevelBuildContext,
   placeExplosiveCanister,
+  placeManifestProp,
   tagWorldMesh,
 } from './LevelHelpers';
 
 /**
  * Shared bespoke Reagan National Airport ad kiosk & DHS materials
- * matching the video frames (`berconi&escher`, `BOULEVARD 7`, `DHS Threat Advisory`).
+ * matching the video frames (zero em-dashes, high-res clearcoat sheen).
  */
 export function getAirportCustomSignMaterials(ctx: LevelBuildContext) {
   const lincolnAd = getOrCreateCustomSignMaterial(
@@ -37,7 +47,6 @@ export function getAirportCustomSignMaterials(ctx: LevelBuildContext) {
       c.textAlign = 'center';
       c.fillText('BERCONI & ESCHER', w / 2, 76);
 
-      // Stylized Lincoln memorial / financial graphic
       c.fillStyle = '#29394d';
       c.fillRect(48, 175, w - 96, 300);
       c.strokeStyle = '#6ec8f0';
@@ -73,7 +82,6 @@ export function getAirportCustomSignMaterials(ctx: LevelBuildContext) {
       c.fillStyle = grad;
       c.fillRect(0, 0, w, h);
 
-      // Washington Monument obelisk silhouette
       c.fillStyle = '#cfe8ff';
       c.beginPath();
       c.moveTo(w / 2, 130);
@@ -119,11 +127,11 @@ export function getAirportCustomSignMaterials(ctx: LevelBuildContext) {
       c.fillText('UNDERSTAND THE THREAT. YOUR LIFE DEPENDS ON IT.', w / 2, 104);
 
       const tiers: Array<[string, string]> = [
-        ['SEVERE — CRITICAL RISK OF ATTACK', '#d92121'],
-        ['HIGH — SIGNIFICANT RISK OF ATTACK', '#e87a1c'],
-        ['ELEVATED — GENERAL RISK OF ATTACK', '#e6c822'],
-        ['GUARDED — GENERAL RISK', '#2678d9'],
-        ['LOW — LOW RISK', '#22a848'],
+        ['SEVERE: CRITICAL RISK OF ATTACK', '#d92121'],
+        ['HIGH: SIGNIFICANT RISK OF ATTACK', '#e87a1c'],
+        ['ELEVATED: GENERAL RISK OF ATTACK', '#e6c822'],
+        ['GUARDED: GENERAL RISK', '#2678d9'],
+        ['LOW: LOW RISK', '#22a848'],
       ];
       tiers.forEach(([label, hex], i) => {
         const y = 136 + i * 68;
@@ -144,7 +152,7 @@ export function getAirportCustomSignMaterials(ctx: LevelBuildContext) {
     512,
     128,
     (c, w, h) => {
-      c.fillStyle = '#332820';
+      c.fillStyle = '#2d221c';
       c.fillRect(0, 0, w, h);
       c.fillStyle = '#f2ede4';
       c.font = 'bold 42px sans-serif';
@@ -161,7 +169,7 @@ export function getAirportCustomSignMaterials(ctx: LevelBuildContext) {
 
 /**
  * Builds Zone 1 (`briefing_room`: Arrival & Check-In Concourse Lobby, Z: -8..14)
- * and Zone 3 (`ticket_hall`: Curved-feel Checkerboard Panoramic Concourse & Ticket Hall, Z: 38..64).
+ * and Zone 3 (`ticket_hall`: Checkerboard Panoramic Concourse & Ticket Hall, Z: 38..64).
  */
 export function buildTerminalAndTicketHalls(ctx: LevelBuildContext): TransformNode {
   const root = new TransformNode('terminalAndTicketRoot', ctx.scene);
@@ -191,8 +199,9 @@ function buildArrivalLobby(
   const depth = 22; // Z: -8 to +14
   const zMid = 3;
   const ceilingY = 7.2;
+  const woodMat = getWoodPanelMaterial(ctx);
 
-  // Polished terrazzo floor
+  // Polished photographic terrazzo floor
   createArchBox(ctx, {
     name: 'lobby_floor',
     width,
@@ -201,11 +210,11 @@ function buildArrivalLobby(
     position: { x: 0, y: -0.2, z: zMid },
     materialId: 'airport_terrazzo',
     surfaceType: 'tile',
-    tileSize: 3.0,
+    tileSize: 2.6,
     parent: lobby,
   });
 
-  // Subtle center airport carpet runner leading from spawn toward security
+  // Recessed center carpet runner with brushed chrome edging strips
   createArchBox(ctx, {
     name: 'lobby_carpet_runner',
     width: 4.8,
@@ -218,8 +227,22 @@ function buildArrivalLobby(
     collision: false,
     parent: lobby,
   });
+  for (const sx of [-2.44, 2.44]) {
+    createArchBox(ctx, {
+      name: `lobby_carpet_trim_${sx}`,
+      width: 0.08,
+      height: 0.025,
+      depth: 18.5,
+      position: { x: sx, y: 0.012, z: 3.2 },
+      materialId: 'chrome_steel',
+      surfaceType: 'metal',
+      collision: false,
+      pickable: false,
+      parent: lobby,
+    });
+  }
 
-  // Ceiling slab + recessed skylight ribs
+  // Ceiling slab + recessed coffer beams + louvered light fixtures + HVAC plenum vents
   createArchBox(ctx, {
     name: 'lobby_ceiling',
     width,
@@ -228,37 +251,55 @@ function buildArrivalLobby(
     position: { x: 0, y: ceilingY + 0.2, z: zMid },
     materialId: 'ceiling_panel',
     surfaceType: 'concrete',
-    tileSize: 3.5,
+    tileSize: 3.2,
     parent: lobby,
   });
+
+  // Perimeter dropped mechanical ceiling soffit over Check-In wings
+  for (const side of [-1, 1]) {
+    createArchBox(ctx, {
+      name: `lobby_soffit_${side}`,
+      width: 3.6,
+      height: 0.85,
+      depth: depth - 0.6,
+      position: { x: side * 8.2, y: ceilingY - 0.425, z: zMid },
+      materialId: 'airport_concrete_dark',
+      surfaceType: 'concrete',
+      tileSize: 3.0,
+      collision: false,
+      parent: lobby,
+    });
+  }
 
   for (const zBeam of [-4, 1, 6, 11]) {
     createArchBox(ctx, {
       name: `lobby_rib_${zBeam}`,
-      width: width - 0.6,
-      height: 0.45,
-      depth: 0.42,
-      position: { x: 0, y: ceilingY - 0.22, z: zBeam },
+      width: 12.8,
+      height: 0.48,
+      depth: 0.44,
+      position: { x: 0, y: ceilingY - 0.24, z: zBeam },
       materialId: 'dark_gunmetal',
       surfaceType: 'metal',
       collision: false,
       parent: lobby,
     });
-    createArchBox(ctx, {
+    createRecessedLightFixture(ctx, {
       name: `lobby_light_${zBeam}`,
-      width: 11.0,
-      height: 0.08,
-      depth: 1.1,
-      position: { x: 0, y: ceilingY - 0.04, z: zBeam + 2.2 },
-      materialId: 'ceiling_light',
-      surfaceType: 'glass',
-      collision: false,
-      pickable: false,
+      x: 0,
+      y: ceilingY - 0.05,
+      z: zBeam + 2.2,
+      width: 9.8,
+      depth: 1.0,
       parent: lobby,
     });
   }
 
-  // South rear wall (behind player spawn at Z = -8)
+  for (const zVent of [-1.5, 8.5]) {
+    createHvacCeilingVent(ctx, { name: `lobby_hvac_w_${zVent}`, x: -8.1, y: ceilingY - 0.85, z: zVent, parent: lobby });
+    createHvacCeilingVent(ctx, { name: `lobby_hvac_e_${zVent}`, x: 8.1, y: ceilingY - 0.85, z: zVent, parent: lobby });
+  }
+
+  // South rear wall (behind player spawn at Z = -8) + walnut wainscoting trim
   createArchBox(ctx, {
     name: 'lobby_wall_south',
     width: width + 0.8,
@@ -267,12 +308,24 @@ function buildArrivalLobby(
     position: { x: 0, y: ceilingY * 0.5, z: -8.3 },
     materialId: 'airport_concrete_wall',
     surfaceType: 'concrete',
-    tileSize: 3.2,
+    tileSize: 3.0,
+    parent: lobby,
+  });
+  addWallTrimRun(ctx, {
+    name: 'lobby_trim_south',
+    axis: 'x',
+    wallFaceCoord: -8.0,
+    inwardSign: 1,
+    spanStart: -9.8,
+    spanEnd: 9.8,
+    floorY: 0,
+    ceilingY,
+    useWoodWainscot: true,
     parent: lobby,
   });
 
-  // West & East perimeter walls
-  for (const side of [-1, 1]) {
+  // West & East perimeter walls + architectural trim + cable conduits
+  for (const side of [-1, 1] as const) {
     createArchBox(ctx, {
       name: `lobby_wall_${side > 0 ? 'east' : 'west'}`,
       width: 0.6,
@@ -281,7 +334,20 @@ function buildArrivalLobby(
       position: { x: side * 10.3, y: ceilingY * 0.5, z: zMid },
       materialId: 'airport_concrete_wall',
       surfaceType: 'concrete',
-      tileSize: 3.2,
+      tileSize: 3.0,
+      parent: lobby,
+    });
+    addWallTrimRun(ctx, {
+      name: `lobby_trim_${side > 0 ? 'east' : 'west'}`,
+      axis: 'z',
+      wallFaceCoord: side * 10.0,
+      inwardSign: side > 0 ? -1 : 1,
+      spanStart: -7.8,
+      spanEnd: 13.6,
+      floorY: 0,
+      ceilingY: ceilingY - 0.85,
+      useWoodWainscot: true,
+      includeCableTray: true,
       parent: lobby,
     });
   }
@@ -298,31 +364,79 @@ function buildArrivalLobby(
     parent: lobby,
   });
 
-  // Symmetrical Check-In / Departures (West) & Arrivals (East) ticket counters
+  // Architectural structural columns framing the Arrival Lobby
+  for (const sx of [-6.4, 6.4]) {
+    createArchitecturalColumn(ctx, {
+      name: `lobby_col_${sx}_s`,
+      x: sx,
+      z: -4.2,
+      floorY: 0,
+      height: ceilingY,
+      radius: 0.42,
+      parent: lobby,
+    });
+    createArchitecturalColumn(ctx, {
+      name: `lobby_col_${sx}_n`,
+      x: sx,
+      z: 11.2,
+      floorY: 0,
+      height: ceilingY,
+      radius: 0.42,
+      parent: lobby,
+    });
+  }
+
+  // Symmetrical Walnut & Brushed Steel Check-In / Departures (West) & Arrivals (East) counters
   for (const side of [-1, 1]) {
     createArchBox(ctx, {
       name: `lobby_counter_${side}`,
       width: 1.5,
-      height: 1.08,
+      height: 1.06,
       depth: 11.5,
-      position: { x: side * 8.6, y: 0.54, z: 3.0 },
-      materialId: 'airport_concrete_dark',
+      position: { x: side * 8.6, y: 0.53, z: 3.0 },
+      material: woodMat,
       surfaceType: 'concrete',
-      tileSize: 2.5,
+      tileSize: 2.0,
       castShadow: true,
       parent: lobby,
     });
     createArchBox(ctx, {
+      name: `lobby_counter_toekick_${side}`,
+      width: 1.58,
+      height: 0.14,
+      depth: 11.6,
+      position: { x: side * 8.55, y: 0.07, z: 3.0 },
+      materialId: 'dark_gunmetal',
+      surfaceType: 'metal',
+      collision: false,
+      parent: lobby,
+    });
+    createArchBox(ctx, {
       name: `lobby_counter_top_${side}`,
-      width: 1.72,
+      width: 1.78,
       height: 0.1,
-      depth: 11.7,
-      position: { x: side * 8.5, y: 1.12, z: 3.0 },
+      depth: 11.75,
+      position: { x: side * 8.48, y: 1.11, z: 3.0 },
       materialId: 'brushed_metal',
       surfaceType: 'metal',
       collision: false,
       parent: lobby,
     });
+
+    // Agent terminal computer monitors along each check-in counter
+    for (const zMon of [-0.5, 3.0, 6.5]) {
+      createArchBox(ctx, {
+        name: `lobby_desk_mon_${side}_${zMon}`,
+        width: 0.08,
+        height: 0.36,
+        depth: 0.54,
+        position: { x: side * 8.3, y: 1.38, z: zMon },
+        materialId: 'departure_board',
+        surfaceType: 'glass',
+        collision: false,
+        parent: lobby,
+      });
+    }
 
     // Illuminated Check-In header above each counter
     const signPanel = MeshBuilder.CreatePlane(
@@ -336,6 +450,24 @@ function buildArrivalLobby(
     signPanel.material = customSigns.checkInMat;
     signPanel.isPickable = false;
   }
+
+  // Retractable velvet-rope queue stanchions in front of Check-In desks
+  createVelvetStanchionLine(ctx, {
+    name: 'lobby_stanchion_west',
+    start: { x: -6.4, y: 0, z: -0.6 },
+    end: { x: -6.4, y: 0, z: 6.2 },
+    posts: 4,
+    beltColorHex: '#1c3b6b',
+    parent: lobby,
+  });
+  createVelvetStanchionLine(ctx, {
+    name: 'lobby_stanchion_east',
+    start: { x: 6.4, y: 0, z: -0.6 },
+    end: { x: 6.4, y: 0, z: 6.2 },
+    posts: 4,
+    beltColorHex: '#1c3b6b',
+    parent: lobby,
+  });
 
   // Overhead central Flight Information Monitor cluster + directional sign
   const flightBoard = createFlightBoardSign(
@@ -360,16 +492,16 @@ function buildArrivalLobby(
     parent: lobby,
   });
 
-  // Hanging Aero-Evac & 276th MP Battalion banners (signature video landmarks!)
+  // Hanging Aero-Evac & 276th MP Battalion banners with suspension rods
   const aeroBanner = MeshBuilder.CreatePlane('lobby_banner_aero', { width: 3.2, height: 1.75 }, ctx.scene);
   aeroBanner.parent = lobby;
-  aeroBanner.position.set(-5.6, 5.2, 6.2);
+  aeroBanner.position.set(-5.2, 5.2, 6.2);
   aeroBanner.material = ctx.materials.getMaterial('banner_aero_evac');
   aeroBanner.isPickable = false;
 
   const ngBanner = MeshBuilder.CreatePlane('lobby_banner_ng', { width: 3.2, height: 1.75 }, ctx.scene);
   ngBanner.parent = lobby;
-  ngBanner.position.set(5.6, 5.2, 6.2);
+  ngBanner.position.set(5.2, 5.2, 6.2);
   ngBanner.material = ctx.materials.getMaterial('banner_national_guard');
   ngBanner.isPickable = false;
 
@@ -389,12 +521,18 @@ function buildArrivalLobby(
     parent: lobby,
   });
 
-  // Waiting bench & luggage trolley near East side
+  // Architectural Planters & Stainless Trash Receptacles flanking North security portal
+  createArchitecturalPlanter(ctx, 'lobby_planter_nw', { x: -3.6, y: 0, z: 12.6 }, lobby);
+  createArchitecturalPlanter(ctx, 'lobby_planter_ne', { x: 3.6, y: 0, z: 12.6 }, lobby);
+  createTrashReceptacle(ctx, 'lobby_trash_e', { x: 4.9, y: 0, z: 11.2 }, lobby);
+  createTrashReceptacle(ctx, 'lobby_trash_w', { x: -4.9, y: 0, z: -2.0 }, lobby);
+
+  // Waiting bench & luggage trolley
   const bench = createConcourseBench(
     ctx.scene,
     ctx.assets,
     'lobby_bench_1',
-    new Vector3(5.8, 0, -2.2),
+    new Vector3(5.6, 0, -2.2),
     -Math.PI / 2,
     4
   );
@@ -406,13 +544,54 @@ function buildArrivalLobby(
     ctx.scene,
     ctx.assets,
     'lobby_trolley_1',
-    new Vector3(-5.2, 0, 10.6),
+    new Vector3(-5.2, 0, 9.8),
     0.45,
     'trolley'
   );
   trolley.root.parent = lobby;
   ctx.collisionMeshes.push(...trolley.collisionMeshes);
   ctx.disposables.push(() => trolley.dispose());
+
+  // Real Poly Haven CC0 GLB airport props: leather suitcases, lounge armchair, fire extinguisher!
+  placeManifestProp(ctx, {
+    modelKey: 'luggage_suitcase',
+    name: 'lobby_glb_suitcase_1',
+    position: { x: -3.1, y: 0, z: 0.8 },
+    rotationY: 0.65,
+    surfaceType: 'carpet',
+    colliderSize: { x: 0.9, y: 0.55, z: 0.4 },
+    castShadow: true,
+    parent: lobby,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'luggage_suitcase',
+    name: 'lobby_glb_suitcase_2',
+    position: { x: 4.2, y: 0, z: 5.2 },
+    rotationY: -0.9,
+    surfaceType: 'carpet',
+    colliderSize: { x: 0.9, y: 0.55, z: 0.4 },
+    castShadow: true,
+    parent: lobby,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'airport_chair',
+    name: 'lobby_glb_chair_1',
+    position: { x: -7.4, y: 0, z: -6.2 },
+    rotationY: 0.5,
+    surfaceType: 'carpet',
+    colliderSize: { x: 0.72, y: 1.0, z: 0.72 },
+    castShadow: true,
+    parent: lobby,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'fire_extinguisher',
+    name: 'lobby_glb_extinguisher',
+    position: { x: 2.75, y: 0, z: 13.45 },
+    rotationY: Math.PI,
+    surfaceType: 'metal',
+    castShadow: true,
+    parent: lobby,
+  });
 
   // Glowing red GATE 1 / SECURITY beacon over north portal
   const beaconMat = ctx.assets.getOrCreatePBR('lobby_red_beacon_mat', (m) => {
@@ -422,7 +601,7 @@ function buildArrivalLobby(
   });
   const beacon = MeshBuilder.CreateBox('lobby_exit_beacon', { width: 1.6, height: 0.22, depth: 0.2 }, ctx.scene);
   beacon.parent = lobby;
-  beacon.position.set(0, 3.62, 13.6);
+  beacon.position.set(0, 3.66, 13.6);
   beacon.material = beaconMat;
   beacon.isPickable = false;
 }
@@ -444,7 +623,7 @@ function buildCheckerboardTicketHall(
   const zMid = 51;
   const ceilingY = 6.8;
 
-  // Signature glossy black-and-white checkered terrazzo floor (Room M2-3 from video!)
+  // Glossy black-and-white checkered terrazzo floor with clearcoat reflections
   createArchBox(ctx, {
     name: 'ticket_floor_checker',
     width,
@@ -457,7 +636,7 @@ function buildCheckerboardTicketHall(
     parent: hall,
   });
 
-  // Vaulted ceiling with arched structural ribs & skylight strips
+  // Vaulted ceiling with arched structural ribs, recessed baffles & HVAC vents
   createArchBox(ctx, {
     name: 'ticket_ceiling',
     width,
@@ -466,7 +645,7 @@ function buildCheckerboardTicketHall(
     position: { x: 0, y: ceilingY + 0.2, z: zMid },
     materialId: 'ceiling_panel',
     surfaceType: 'concrete',
-    tileSize: 3.5,
+    tileSize: 3.4,
     parent: hall,
   });
 
@@ -474,27 +653,26 @@ function buildCheckerboardTicketHall(
     createArchBox(ctx, {
       name: `ticket_truss_${z}`,
       width: width - 0.4,
-      height: 0.42,
-      depth: 0.36,
-      position: { x: 0, y: ceilingY - 0.2, z },
+      height: 0.46,
+      depth: 0.38,
+      position: { x: 0, y: ceilingY - 0.22, z },
       materialId: 'dark_gunmetal',
       surfaceType: 'metal',
       collision: false,
       parent: hall,
     });
-    createArchBox(ctx, {
+    createRecessedLightFixture(ctx, {
       name: `ticket_skylight_${z}`,
-      width: 12.0,
-      height: 0.08,
-      depth: 1.0,
-      position: { x: 1.5, y: ceilingY - 0.04, z: z + 2.2 },
-      materialId: 'ceiling_light',
-      surfaceType: 'glass',
-      collision: false,
-      pickable: false,
+      x: 1.2,
+      y: ceilingY - 0.05,
+      z: z + 2.2,
+      width: 11.4,
+      depth: 0.95,
       parent: hall,
     });
   }
+  createHvacCeilingVent(ctx, { name: 'ticket_hvac_1', x: -7.5, y: ceilingY, z: 46, parent: hall });
+  createHvacCeilingVent(ctx, { name: 'ticket_hvac_2', x: -7.5, y: ceilingY, z: 56, parent: hall });
 
   // Hermetic South closure at Z = 38 sealing wider/taller Ticket Hall against Security Hall
   createArchBox(ctx, {
@@ -505,7 +683,7 @@ function buildCheckerboardTicketHall(
     position: { x: 0, y: 5.4 + (ceilingY - 5.4) * 0.5, z: 38.0 },
     materialId: 'airport_concrete_wall',
     surfaceType: 'concrete',
-    tileSize: 3.2,
+    tileSize: 3.0,
     parent: hall,
   });
   for (const side of [-1, 1]) {
@@ -517,12 +695,12 @@ function buildCheckerboardTicketHall(
       position: { x: side * 10.3, y: 2.75, z: 38.0 },
       materialId: 'airport_concrete_wall',
       surfaceType: 'concrete',
-      tileSize: 3.2,
+      tileSize: 3.0,
       parent: hall,
     });
   }
 
-  // West solid wall (X = -11) with recessed structural columns
+  // West solid wall (X = -11) + walnut wainscoting trim + architectural columns with capitals
   createArchBox(ctx, {
     name: 'ticket_wall_west',
     width: 0.6,
@@ -531,45 +709,67 @@ function buildCheckerboardTicketHall(
     position: { x: -11.3, y: ceilingY * 0.5, z: zMid },
     materialId: 'airport_concrete_wall',
     surfaceType: 'concrete',
-    tileSize: 3.2,
+    tileSize: 3.0,
+    parent: hall,
+  });
+  addWallTrimRun(ctx, {
+    name: 'ticket_trim_west',
+    axis: 'z',
+    wallFaceCoord: -11.0,
+    inwardSign: 1,
+    spanStart: 38.4,
+    spanEnd: 63.6,
+    floorY: 0,
+    ceilingY,
+    useWoodWainscot: true,
+    includeCableTray: true,
     parent: hall,
   });
 
   for (const zCol of [43, 51, 59]) {
-    createArchBox(ctx, {
+    createArchitecturalColumn(ctx, {
       name: `ticket_west_col_${zCol}`,
-      width: 0.8,
+      x: -10.45,
+      z: zCol,
+      floorY: 0,
       height: ceilingY,
-      depth: 0.8,
-      position: { x: -10.6, y: ceilingY * 0.5, z: zCol },
-      materialId: 'airport_concrete_dark',
-      surfaceType: 'concrete',
-      castShadow: true,
+      radius: 0.44,
+      shaftMatId: 'airport_concrete_dark',
       parent: hall,
     });
   }
 
-  // East Floor-to-Ceiling Panoramic Sunset Curtain Wall (X = +11)
-  // Solid low knee wall + HVAC units along window base (crouch cover, matching frame 35b!)
+  // East Floor-to-Ceiling Panoramic Sunset Curtain Wall (X = +11) with recessed mullions & HVAC sill
   createArchBox(ctx, {
     name: 'ticket_east_knee_wall',
-    width: 0.7,
-    height: 0.88,
+    width: 0.85,
+    height: 0.86,
     depth,
-    position: { x: 10.65, y: 0.44, z: zMid },
+    position: { x: 10.58, y: 0.43, z: zMid },
     materialId: 'brushed_metal',
     surfaceType: 'metal',
-    tileSize: 2.5,
+    tileSize: 2.4,
+    parent: hall,
+  });
+  // Slotted aluminum HVAC convector sill cap along the panoramic glass base
+  createArchBox(ctx, {
+    name: 'ticket_east_sill_cap',
+    width: 0.94,
+    height: 0.08,
+    depth,
+    position: { x: 10.55, y: 0.9, z: zMid },
+    materialId: 'dark_gunmetal',
+    surfaceType: 'metal',
+    collision: false,
     parent: hall,
   });
 
-  // Full-height transparent glass curtain wall (solid collision so player cannot fall onto tarmac!)
   createArchBox(ctx, {
     name: 'ticket_east_glass',
     width: 0.14,
-    height: ceilingY - 0.88,
+    height: ceilingY - 0.9,
     depth,
-    position: { x: 10.95, y: 0.88 + (ceilingY - 0.88) * 0.5, z: zMid },
+    position: { x: 10.95, y: 0.9 + (ceilingY - 0.9) * 0.5, z: zMid },
     materialId: 'glass_window',
     surfaceType: 'glass',
     collision: true,
@@ -578,14 +778,13 @@ function buildCheckerboardTicketHall(
     parent: hall,
   });
 
-  // Dark steel vertical mullions & horizontal transom bars along the glass curtain wall
   for (let z = 39; z <= 63; z += 4) {
     createArchBox(ctx, {
       name: `ticket_mullion_${z}`,
-      width: 0.24,
+      width: 0.3,
       height: ceilingY,
-      depth: 0.22,
-      position: { x: 10.88, y: ceilingY * 0.5, z },
+      depth: 0.24,
+      position: { x: 10.85, y: ceilingY * 0.5, z },
       materialId: 'dark_gunmetal',
       surfaceType: 'metal',
       collision: false,
@@ -593,17 +792,19 @@ function buildCheckerboardTicketHall(
       parent: hall,
     });
   }
-  createArchBox(ctx, {
-    name: 'ticket_transom_mid',
-    width: 0.22,
-    height: 0.18,
-    depth,
-    position: { x: 10.88, y: 3.6, z: zMid },
-    materialId: 'dark_gunmetal',
-    surfaceType: 'metal',
-    collision: false,
-    parent: hall,
-  });
+  for (const yBar of [2.5, 4.6]) {
+    createArchBox(ctx, {
+      name: `ticket_transom_${yBar}`,
+      width: 0.26,
+      height: 0.18,
+      depth,
+      position: { x: 10.86, y: yBar, z: zMid },
+      materialId: 'dark_gunmetal',
+      surfaceType: 'metal',
+      collision: false,
+      parent: hall,
+    });
+  }
 
   // North exit bulkhead at Z = 64 into Main Concourse (4.8m wide x 3.5m tall sliding door)
   createDoorwayBulkhead(ctx, {
@@ -629,7 +830,11 @@ function buildCheckerboardTicketHall(
     parent: hall,
   });
 
-  // Homeland Security 5-Tier Threat Advisory Chart mounted on North-West bulkhead wall (frame 38b!)
+  // Concrete bollards flanking exit security door
+  createConcreteBollard(ctx, 'ticket_bollard_l', { x: -3.1, y: 0, z: 62.9 }, hall);
+  createConcreteBollard(ctx, 'ticket_bollard_r', { x: 3.1, y: 0, z: 62.9 }, hall);
+
+  // Homeland Security 5-Tier Threat Advisory Chart mounted on North-West bulkhead wall
   const dhsBoard = MeshBuilder.CreatePlane('ticket_dhs_chart', { width: 3.6, height: 2.4 }, ctx.scene);
   dhsBoard.parent = hall;
   dhsBoard.position.set(-5.8, 2.35, 63.62);
@@ -637,7 +842,6 @@ function buildCheckerboardTicketHall(
   dhsBoard.material = customSigns.dhsThreatMat;
   tagWorldMesh(dhsBoard, 'metal');
 
-  // Flight Information Monitor Bank on North-East bulkhead wall (frame 35_10m18s!)
   const northFlightBank = createFlightBoardSign(
     ctx.scene,
     ctx.assets,
@@ -650,7 +854,6 @@ function buildCheckerboardTicketHall(
   northFlightBank.root.parent = hall;
   ctx.disposables.push(() => northFlightBank.dispose());
 
-  // Overhead Terminal Concourse directional sign
   createOverheadSign(ctx, {
     name: 'ticket_sign_terminal',
     position: { x: 0, y: 4.85, z: 61.5 },
@@ -675,7 +878,7 @@ function buildCheckerboardTicketHall(
     ctx.disposables.push(() => kiosk.dispose());
   }
 
-  // Tactical Cover: Ad Kiosks, Luggage Trolleys, and Stacked Shipping Crates
+  // Tactical Cover: Ad Kiosks, Luggage Trolleys, Planters & Real Poly Haven GLB Props
   createBacklitAdKiosk(ctx, {
     name: 'ticket_ad_kiosk_1',
     position: { x: -4.8, y: 0, z: 47.0 },
@@ -691,6 +894,10 @@ function buildCheckerboardTicketHall(
     parent: hall,
   });
 
+  createArchitecturalPlanter(ctx, 'ticket_planter_1', { x: 8.6, y: 0, z: 42.2 }, hall);
+  createArchitecturalPlanter(ctx, 'ticket_planter_2', { x: -8.6, y: 0, z: 61.8 }, hall);
+  createTrashReceptacle(ctx, 'ticket_trash_1', { x: 8.8, y: 0, z: 55.2 }, hall);
+
   const cart1 = createLuggageCart(
     ctx.scene,
     ctx.assets,
@@ -703,14 +910,42 @@ function buildCheckerboardTicketHall(
   ctx.collisionMeshes.push(...cart1.collisionMeshes);
   ctx.disposables.push(() => cart1.dispose());
 
-  // Low waist-high cargo crate cluster on East side near explosive canister
+  // Tactical cover cluster with Poly Haven GLB military crates & suitcases
   createArchBox(ctx, {
     name: 'ticket_crate_cover',
-    width: 1.6,
-    height: 1.05,
-    depth: 1.3,
-    position: { x: 6.8, y: 0.525, z: 51.6 },
+    width: 1.5,
+    height: 1.0,
+    depth: 1.2,
+    position: { x: 6.8, y: 0.5, z: 51.6 },
     materialId: 'ammo_crate_body',
+    surfaceType: 'metal',
+    castShadow: true,
+    parent: hall,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'tactical_crate',
+    name: 'ticket_glb_crate_1',
+    position: { x: 6.8, y: 1.0, z: 51.6 },
+    rotationY: 0.35,
+    surfaceType: 'metal',
+    castShadow: true,
+    parent: hall,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'luggage_suitcase',
+    name: 'ticket_glb_suitcase_1',
+    position: { x: -3.2, y: 0, z: 54.4 },
+    rotationY: 0.42,
+    surfaceType: 'carpet',
+    colliderSize: { x: 0.9, y: 0.55, z: 0.4 },
+    castShadow: true,
+    parent: hall,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'fire_extinguisher',
+    name: 'ticket_glb_extinguisher',
+    position: { x: -9.8, y: 0, z: 39.2 },
+    rotationY: 0.4,
     surfaceType: 'metal',
     castShadow: true,
     parent: hall,
@@ -719,7 +954,6 @@ function buildCheckerboardTicketHall(
   // Explosive Red Canister #2 beside the East cargo cover
   placeExplosiveCanister(ctx, 'canister_ticket_1', 'ticket_hall', { x: 4.9, y: 0, z: 51.2 });
 
-  // Aero-Evac overhead hanging banner along the panoramic concourse
   const banner = MeshBuilder.CreatePlane('ticket_banner_aero', { width: 4.2, height: 1.8 }, ctx.scene);
   banner.parent = hall;
   banner.position.set(0, 5.1, 49.0);

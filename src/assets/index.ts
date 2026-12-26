@@ -9,6 +9,7 @@ export {
 export {
   createWeaponViewmodel,
   registerWeaponViewmodelFactories,
+  type ReloadPhase,
   type WeaponAnimationState,
   type WeaponViewmodelHandle,
 } from './WeaponModels';
@@ -28,6 +29,9 @@ export {
   createExplosiveCanister,
   createHealthPack,
   createAmmoBox,
+  createAirportChair,
+  createFireExtinguisher,
+  createSuitcaseProp,
   createTrustDataDisk,
   createAseGlyphNode,
   createFlightBoardSign,

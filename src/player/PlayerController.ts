@@ -19,6 +19,7 @@ import {
   toVector3,
 } from '../core/types';
 import { AimSystem } from './AimSystem';
+import { GamepadInput } from './GamepadInput';
 import { PlayerHealth } from './PlayerHealth';
 import { DEFAULT_PLAYER_TUNING, PhysicsTuningConfig } from './PlayerTuning';
 
@@ -41,22 +42,29 @@ function isWalkableCollisionMesh(mesh: AbstractMesh, selfCollider: AbstractMesh)
   if (mesh === selfCollider) return false;
   if (!mesh.checkCollisions || !mesh.isEnabled()) return false;
   const meta = mesh.metadata as MeshMetadata | undefined;
-  if (meta?.entityId || meta?.hitboxZone === 'head' || meta?.hitboxZone === 'torso' || meta?.hitboxZone === 'limb') {
+  if (
+    meta?.entityId ||
+    meta?.hitboxZone === 'head' ||
+    meta?.hitboxZone === 'torso' ||
+    meta?.hitboxZone === 'limb'
+  ) {
     return false;
   }
   return true;
 }
 
 /**
- * Responsive FPS player controller with:
- * - WASD movement, Sprint (Shift), Crouch (C toggle / Ctrl hold), Jump (Space with coyote time & jump buffer)
- * - Smooth Babylon ellipsoid collision + escalator/ramp step-up & slope-stick solver (zero snagging)
- * - Subtle walk bob, landing thump recovery, footsteps, and screen shake integration
- * - Dual PC / Wii-deadzone aiming via AimSystem and health/checkpoint handling via PlayerHealth
+ * Call of Duty-grade FPS player controller (PC Mouse+Keyboard + Full Gamepad):
+ * - Weighted ground acceleration, snappy friction deceleration & crisp counter-strafing
+ * - Tactical Sprint (Shift / L3) with smooth sprintProgress (0..1), +7 deg FOV kick & sprint-to-fire cancel
+ * - Fluid Crouch (C/Ctrl / B/R3) with spring eye-height transition & sprint crouch-slide momentum burst
+ * - Smooth Babylon ellipsoid collision + escalator/ramp step-up, slope-stick & oblique wall sliding
+ * - Landing weight dip/jolt, rhythmic footsteps, strafe camera roll, and screen shake integration
  */
 export class PlayerController implements IPlayerSubsystem {
   public readonly aim: AimSystem;
   public readonly health: PlayerHealth;
+  public readonly gamepad: GamepadInput;
 
   private readonly scene: Scene;
   private readonly camera: UniversalCamera;
@@ -70,7 +78,9 @@ export class PlayerController implements IPlayerSubsystem {
   // Input state
   private keys = new Set<string>();
   private crouchToggled = false;
+  private gamepadSprintToggled = false;
   private adsActive = false;
+  private sprintLockoutTimer = 0;
 
   // Kinematic & collision state
   private velocity = new Vector3(0, 0, 0);
@@ -80,15 +90,25 @@ export class PlayerController implements IPlayerSubsystem {
   private jumpBufferTimer = 0;
   private currentHalfHeight: number;
   private currentEyeHeight: number;
+  private eyeHeightVel = 0;
   private isCrouchingState = false;
   private isSprintingState = false;
+  private sprintProgress = 0;
+  private strafeSmooth = 0;
 
-  // Camera polish: walk bob, footsteps, landing thump
+  // CoD Crouch-Slide momentum state
+  private slideTimer = 0;
+  private slideCooldown = 0;
+  private slideDirX = 0;
+  private slideDirZ = 0;
+
+  // Camera & weapon feel polish
   private bobPhase = 0;
   private bobBlend = 0;
   private footstepTimer = 0;
   private landDip = 0;
   private landDipVelocity = 0;
+  private landingJolt = 0;
 
   // Zone tracking
   private currentZoneId = '';
@@ -109,11 +129,12 @@ export class PlayerController implements IPlayerSubsystem {
     const initialSettings = options.settings ?? DEFAULT_SETTINGS;
     this.aim = new AimSystem(this.camera, options.canvas, this.scene, initialSettings);
     this.health = new PlayerHealth(this.eventBus, this.tuning, initialSettings);
+    this.gamepad = new GamepadInput(initialSettings);
 
     this.currentHalfHeight = this.tuning.standingHeight * 0.5;
     this.currentEyeHeight = this.tuning.standingEyeHeight;
 
-    // Invisible player ellipsoid body (never pickable, never blocks weapon rays)
+    // Invisible player ellipsoid collider (never pickable, never blocks weapon rays)
     this.collider = MeshBuilder.CreateBox('playerCollider', { size: 0.1 }, this.scene);
     this.collider.isVisible = false;
     this.collider.isPickable = false;
@@ -135,13 +156,15 @@ export class PlayerController implements IPlayerSubsystem {
     } else {
       this.collider.position.set(
         this.camera.position.x,
-        Math.max(this.currentHalfHeight, this.camera.position.y - this.currentEyeHeight + this.currentHalfHeight),
+        Math.max(
+          this.currentHalfHeight,
+          this.camera.position.y - this.currentEyeHeight + this.currentHalfHeight
+        ),
         this.camera.position.z
       );
       this.syncCameraPosition(0, 0);
     }
 
-    // Bind DOM keyboard events
     this.onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
     this.onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
     this.onWindowBlurBound = () => this.clearInputState();
@@ -150,10 +173,10 @@ export class PlayerController implements IPlayerSubsystem {
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('blur', this.onWindowBlurBound);
 
-    // Subscribe to core EventBus signals
     this.unsubscribers.push(
       this.eventBus.on('settings:changed', ({ settings }) => {
         this.aim.updateSettings(settings);
+        this.gamepad.updateSettings(settings);
       }),
       this.eventBus.on('game:pointer_lock_changed', ({ locked }) => {
         this.aim.setPointerLocked(locked);
@@ -165,7 +188,7 @@ export class PlayerController implements IPlayerSubsystem {
   }
 
   // --------------------------------------------------------------------------
-  // Configuration & External Hooks
+  // Configuration & Weapon Feel Hooks
   // --------------------------------------------------------------------------
 
   public setLevelData(levelData: LevelData): void {
@@ -187,6 +210,18 @@ export class PlayerController implements IPlayerSubsystem {
 
   public setAdsActive(active: boolean): void {
     this.adsActive = active;
+    if (active) {
+      this.gamepadSprintToggled = false;
+    }
+  }
+
+  /**
+   * Called by WeaponManager when firing or entering ADS during sprint for crisp CoD sprint-to-fire.
+   */
+  public cancelSprint(lockoutSec = 0.18): void {
+    this.isSprintingState = false;
+    this.gamepadSprintToggled = false;
+    this.sprintLockoutTimer = Math.max(this.sprintLockoutTimer, lockoutSec);
   }
 
   public applyKnockback(impulse: Vec3): void {
@@ -210,12 +245,31 @@ export class PlayerController implements IPlayerSubsystem {
     this.aim.setEnabled(enabled);
     if (!enabled) {
       this.clearInputState();
+      this.gamepadSprintToggled = false;
+      this.gamepad.reset();
     }
   }
 
-  /**
-   * Returns player torso/center world position (ideal for trigger zones, enemy targeting, and radar).
-   */
+  public isGamepadConnected(): boolean {
+    return this.gamepad.isConnected();
+  }
+
+  public getSprintProgress(): number {
+    return this.sprintProgress;
+  }
+
+  public getStrafeInput(): number {
+    return this.strafeSmooth;
+  }
+
+  public getLandingJolt(): number {
+    return this.landingJolt;
+  }
+
+  public isSliding(): boolean {
+    return this.slideTimer > 0;
+  }
+
   public getPosition(): Vec3 {
     const feetY = this.collider.position.y - this.currentHalfHeight;
     return {
@@ -243,7 +297,7 @@ export class PlayerController implements IPlayerSubsystem {
 
   public getMovementSpeedRatio(): number {
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    return clamp(horizSpeed / Math.max(0.1, this.tuning.sprintSpeed), 0, 1);
+    return clamp(horizSpeed / Math.max(0.1, this.tuning.sprintSpeed), 0, 1.2);
   }
 
   public isGrounded(): boolean {
@@ -278,17 +332,19 @@ export class PlayerController implements IPlayerSubsystem {
     this.health.applyDamage(amount, sourcePosition);
   }
 
-  public getReticleNormalized(): { x: number; y: number } {
-    return this.aim.getReticleNormalized();
-  }
-
   public applyScreenShake(intensity: number, durationSec: number): void {
     this.aim.applyScreenShake(intensity, durationSec);
   }
 
   public teleport(position: Vec3, rotationY: number): void {
     this.crouchToggled = false;
+    this.gamepadSprintToggled = false;
     this.isCrouchingState = false;
+    this.isSprintingState = false;
+    this.sprintProgress = 0;
+    this.slideTimer = 0;
+    this.slideCooldown = 0;
+    this.eyeHeightVel = 0;
     this.currentHalfHeight = this.tuning.standingHeight * 0.5;
     this.currentEyeHeight = this.tuning.standingEyeHeight;
     this.collider.ellipsoid.set(
@@ -301,7 +357,6 @@ export class PlayerController implements IPlayerSubsystem {
     const safeY = Number.isFinite(position.y) ? position.y : 0;
     const safeZ = Number.isFinite(position.z) ? position.z : 0;
 
-    // Place feet cleanly above spawn floor so ellipsoid never starts embedded in geometry
     this.collider.position.set(safeX, safeY + this.currentHalfHeight + 0.04, safeZ);
     this.velocity.set(0, 0, 0);
     this.grounded = false;
@@ -310,7 +365,9 @@ export class PlayerController implements IPlayerSubsystem {
     this.jumpBufferTimer = 0;
     this.landDip = 0;
     this.landDipVelocity = 0;
+    this.landingJolt = 0;
     this.bobBlend = 0;
+    this.strafeSmooth = 0;
 
     this.aim.setLookAngles(rotationY, 0);
     this.syncCameraPosition(0, 0);
@@ -324,9 +381,15 @@ export class PlayerController implements IPlayerSubsystem {
   public reset(): void {
     this.clearInputState();
     this.crouchToggled = false;
+    this.gamepadSprintToggled = false;
     this.isCrouchingState = false;
     this.isSprintingState = false;
+    this.sprintProgress = 0;
+    this.sprintLockoutTimer = 0;
     this.adsActive = false;
+    this.slideTimer = 0;
+    this.slideCooldown = 0;
+    this.eyeHeightVel = 0;
     this.velocity.set(0, 0, 0);
     this.grounded = false;
     this.wasGrounded = false;
@@ -334,11 +397,14 @@ export class PlayerController implements IPlayerSubsystem {
     this.jumpBufferTimer = 0;
     this.landDip = 0;
     this.landDipVelocity = 0;
+    this.landingJolt = 0;
     this.bobPhase = 0;
     this.bobBlend = 0;
+    this.strafeSmooth = 0;
     this.footstepTimer = 0;
     this.aim.reset();
     this.health.reset();
+    this.gamepad.reset();
   }
 
   // --------------------------------------------------------------------------
@@ -348,7 +414,6 @@ export class PlayerController implements IPlayerSubsystem {
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.enabled) return;
 
-    // Avoid capturing typing if an input element ever has focus
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -360,7 +425,9 @@ export class PlayerController implements IPlayerSubsystem {
         this.jumpBufferTimer = this.tuning.jumpBufferSec;
       }
     } else if (e.code === 'KeyC' && !e.repeat) {
-      this.crouchToggled = !this.crouchToggled;
+      this.toggleOrTriggerCrouchSlide();
+    } else if ((e.code === 'ControlLeft' || e.code === 'ControlRight') && !e.repeat) {
+      this.tryStartSlide();
     }
   }
 
@@ -372,13 +439,61 @@ export class PlayerController implements IPlayerSubsystem {
     this.keys.clear();
   }
 
+  private toggleOrTriggerCrouchSlide(): void {
+    if (!this.isCrouchingState && this.tryStartSlide()) {
+      this.crouchToggled = true;
+      return;
+    }
+    this.crouchToggled = !this.crouchToggled;
+    if (!this.crouchToggled) {
+      this.slideTimer = 0;
+    }
+  }
+
+  private tryStartSlide(): boolean {
+    if (
+      !this.grounded ||
+      this.slideTimer > 0 ||
+      this.slideCooldown > 0 ||
+      this.sprintProgress < 0.55 ||
+      this.adsActive
+    ) {
+      return false;
+    }
+    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (horizSpeed < this.tuning.walkSpeed * 1.1) return false;
+
+    this.slideDirX = this.velocity.x / horizSpeed;
+    this.slideDirZ = this.velocity.z / horizSpeed;
+    this.slideTimer = this.tuning.slideDurationSec;
+    this.slideCooldown = this.tuning.slideDurationSec + this.tuning.slideCooldownSec;
+    this.isCrouchingState = true;
+    this.isSprintingState = false;
+    this.gamepadSprintToggled = false;
+    this.velocity.x = this.slideDirX * this.tuning.slideInitialSpeed;
+    this.velocity.z = this.slideDirZ * this.tuning.slideInitialSpeed;
+
+    this.eventBus.emit('audio:play', { id: 'land', volume: 0.45, pitch: 1.25 });
+    return true;
+  }
+
   // --------------------------------------------------------------------------
-  // Frame Update
+  // Frame Update (CoD Locomotion + Gamepad + Escalator Solver)
   // --------------------------------------------------------------------------
 
   public update(dt: number): void {
     const safeDt = clamp(dt, 0.0001, 0.05);
 
+    // Poll Gamepad once per frame (used by both PlayerController and WeaponManager)
+    const gp = this.gamepad.poll();
+    if (gp.pausePressed && this.enabled) {
+      this.eventBus.emit('game:pause_requested', {});
+      return;
+    }
+
+    // Feed Gamepad right stick to AimSystem
+    this.aim.setGamepadLook(gp.lookX, gp.lookY);
+    this.aim.setSprintProgress(this.sprintProgress);
     this.aim.update(safeDt);
     this.health.update(safeDt);
 
@@ -386,10 +501,36 @@ export class PlayerController implements IPlayerSubsystem {
       return;
     }
 
-    // 1. Update crouch posture & ellipsoid height (with ceiling headroom check)
+    // Decay timers
+    if (this.sprintLockoutTimer > 0) {
+      this.sprintLockoutTimer = Math.max(0, this.sprintLockoutTimer - safeDt);
+    }
+    if (this.slideCooldown > 0) {
+      this.slideCooldown = Math.max(0, this.slideCooldown - safeDt);
+    }
+    if (this.landingJolt > 0) {
+      this.landingJolt = Math.max(0, this.landingJolt - safeDt * 4.2);
+    }
+
+    // Handle Gamepad jump / crouch / sprint edges
+    if (gp.jumpPressed) {
+      this.jumpBufferTimer = this.tuning.jumpBufferSec;
+    }
+    if (gp.crouchPressed) {
+      this.toggleOrTriggerCrouchSlide();
+    }
+    if (gp.sprintPressed && gp.moveY > 0.35 && !this.adsActive) {
+      this.gamepadSprintToggled = !this.gamepadSprintToggled;
+      if (this.gamepadSprintToggled && this.isCrouchingState && this.hasHeadroomToStand()) {
+        this.crouchToggled = false;
+        this.slideTimer = 0;
+      }
+    }
+
+    // 1. Update crouch & slide posture (with smooth spring eye-height + ceiling headroom check)
     this.updateCrouchState(safeDt);
 
-    // 2. Probe ground beneath player before horizontal movement
+    // 2. Probe ground beneath player
     const preGround = this.probeGround();
     this.wasGrounded = this.grounded;
     this.grounded = preGround.grounded && this.velocity.y <= 0.1;
@@ -404,85 +545,172 @@ export class PlayerController implements IPlayerSubsystem {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - safeDt);
     }
 
-    // 3. Compute desired horizontal movement from WASD + yaw
-    const moveForward =
-      (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const moveRight =
-      (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    // 3. Combine WASD + Gamepad Left Stick analog axes
+    const kbForward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const kbRight = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const moveForward = clamp(kbForward + gp.moveY, -1, 1);
+    const moveRight = clamp(kbRight + gp.moveX, -1, 1);
+
+    // Stop gamepad toggle-sprint if player stops pushing forward
+    if (gp.moveY < 0.25) {
+      this.gamepadSprintToggled = false;
+    }
+
+    // Smooth strafe factor for CoD camera & weapon lean
+    const strafeLerp = 1 - Math.exp(-10 * safeDt);
+    this.strafeSmooth += (moveRight - this.strafeSmooth) * strafeLerp;
+
+    // 4. Tactical Sprint state & smooth sprintProgress (0..1)
+    const sprintKeyDown = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    if (sprintKeyDown && this.isCrouchingState && moveForward > 0.35 && this.hasHeadroomToStand()) {
+      // Sprinting cleanly stands you up from toggle-crouch (standard CoD feel)
+      this.crouchToggled = false;
+      this.isCrouchingState = false;
+      this.slideTimer = 0;
+    }
 
     const wantsSprint =
-      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
-      moveForward > 0 &&
+      (sprintKeyDown || this.gamepadSprintToggled || gp.sprintHeld) &&
+      moveForward > 0.3 &&
       !this.isCrouchingState &&
-      !this.adsActive;
+      !this.adsActive &&
+      this.slideTimer <= 0 &&
+      this.sprintLockoutTimer <= 0 &&
+      this.grounded;
+
     this.isSprintingState = wantsSprint;
-
-    let maxSpeed = this.tuning.walkSpeed;
-    if (this.isCrouchingState) {
-      maxSpeed = this.tuning.crouchSpeed;
-    } else if (wantsSprint) {
-      maxSpeed = this.tuning.sprintSpeed;
-    }
-    if (this.adsActive) {
-      maxSpeed *= this.tuning.adsSpeedMultiplier;
-    }
-    if (moveForward < 0 && moveRight === 0) {
-      maxSpeed *= this.tuning.backpedalMultiplier;
-    } else if (moveForward === 0 && moveRight !== 0) {
-      maxSpeed *= this.tuning.strafeMultiplier;
+    if (wantsSprint) {
+      this.sprintProgress = clamp(
+        this.sprintProgress + safeDt / Math.max(0.05, this.tuning.sprintRampInSec),
+        0,
+        1
+      );
+    } else {
+      this.sprintProgress = clamp(
+        this.sprintProgress - safeDt / Math.max(0.05, this.tuning.sprintRampOutSec),
+        0,
+        1
+      );
     }
 
+    // 5. CoD Weighted Acceleration, Snappy Friction & Crouch-Slide Velocity
     const yaw = this.aim.getYaw();
     const sinY = Math.sin(yaw);
     const cosY = Math.cos(yaw);
-    // Babylon left-handed forward = (sin(yaw), 0, cos(yaw)), right = (cos(yaw), 0, -sin(yaw))
-    let wishX = sinY * moveForward + cosY * moveRight;
-    let wishZ = cosY * moveForward - sinY * moveRight;
-    const wishLen = Math.hypot(wishX, wishZ);
-    if (wishLen > 0.0001) {
-      wishX /= wishLen;
-      wishZ /= wishLen;
-    }
 
-    const targetVelX = wishX * maxSpeed;
-    const targetVelZ = wishZ * maxSpeed;
-
-    const accelBase =
-      wishLen > 0.001 ? this.tuning.groundAcceleration : this.tuning.groundDeceleration;
-    const accel = this.grounded ? accelBase : accelBase * this.tuning.airControl;
-    const maxDelta = accel * safeDt;
-
-    const diffX = targetVelX - this.velocity.x;
-    const diffZ = targetVelZ - this.velocity.z;
-    const diffLen = Math.hypot(diffX, diffZ);
-    if (diffLen <= maxDelta || diffLen < 0.0001) {
-      this.velocity.x = targetVelX;
-      this.velocity.z = targetVelZ;
+    if (this.slideTimer > 0) {
+      this.slideTimer = Math.max(0, this.slideTimer - safeDt);
+      const slideFrac = this.slideTimer / Math.max(0.05, this.tuning.slideDurationSec);
+      // Smooth ease-out deceleration from slide burst into crouch speed
+      const slideSpeed =
+        this.tuning.crouchSpeed +
+        (this.tuning.slideInitialSpeed - this.tuning.crouchSpeed) * (slideFrac * slideFrac);
+      // Allow slight lateral steering during slide
+      const steerX = cosY * moveRight * 1.4;
+      const steerZ = -sinY * moveRight * 1.4;
+      this.velocity.x = this.slideDirX * slideSpeed + steerX * safeDt * 4;
+      this.velocity.z = this.slideDirZ * slideSpeed + steerZ * safeDt * 4;
     } else {
-      const scale = maxDelta / diffLen;
-      this.velocity.x += diffX * scale;
-      this.velocity.z += diffZ * scale;
+      let maxSpeed = this.tuning.walkSpeed;
+      if (this.isCrouchingState) {
+        maxSpeed = this.tuning.crouchSpeed;
+      } else {
+        maxSpeed =
+          this.tuning.walkSpeed +
+          (this.tuning.sprintSpeed - this.tuning.walkSpeed) * this.sprintProgress;
+      }
+      if (this.adsActive) {
+        maxSpeed *= this.tuning.adsSpeedMultiplier;
+      }
+      if (moveForward < -0.1 && Math.abs(moveRight) < 0.2) {
+        maxSpeed *= this.tuning.backpedalMultiplier;
+      } else if (Math.abs(moveForward) < 0.1 && Math.abs(moveRight) > 0.1) {
+        maxSpeed *= this.tuning.strafeMultiplier;
+      }
+
+      let wishX = sinY * moveForward + cosY * moveRight;
+      let wishZ = cosY * moveForward - sinY * moveRight;
+      const inputMag = Math.min(1, Math.hypot(moveForward, moveRight));
+      const wishLen = Math.hypot(wishX, wishZ);
+      if (wishLen > 0.0001) {
+        wishX = (wishX / wishLen) * inputMag;
+        wishZ = (wishZ / wishLen) * inputMag;
+      }
+
+      const targetVelX = wishX * maxSpeed;
+      const targetVelZ = wishZ * maxSpeed;
+
+      if (this.grounded) {
+        if (inputMag > 0.02) {
+          // Weighted CoD acceleration with crisp counter-strafe boost when reversing direction
+          const curHorizLen = Math.hypot(this.velocity.x, this.velocity.z);
+          let accel = this.tuning.groundAcceleration;
+          if (curHorizLen > 0.5) {
+            const alignment =
+              (this.velocity.x * wishX + this.velocity.z * wishZ) /
+              (curHorizLen * Math.max(0.01, inputMag));
+            if (alignment < -0.15) {
+              accel *= this.tuning.counterStrafeMultiplier;
+            }
+          }
+          const diffX = targetVelX - this.velocity.x;
+          const diffZ = targetVelZ - this.velocity.z;
+          const diffLen = Math.hypot(diffX, diffZ);
+          const maxDelta = accel * safeDt;
+          if (diffLen <= maxDelta || diffLen < 0.0001) {
+            this.velocity.x = targetVelX;
+            this.velocity.z = targetVelZ;
+          } else {
+            const s = maxDelta / diffLen;
+            this.velocity.x += diffX * s;
+            this.velocity.z += diffZ * s;
+          }
+        } else {
+          // Snappy exponential friction deceleration (zero ice-skating, zero jarring snap)
+          const damp = Math.exp(-this.tuning.groundFriction * safeDt);
+          this.velocity.x *= damp;
+          this.velocity.z *= damp;
+          if (Math.hypot(this.velocity.x, this.velocity.z) < 0.08) {
+            this.velocity.x = 0;
+            this.velocity.z = 0;
+          }
+        }
+      } else {
+        // Air control: gentle steering without bunny-hop acceleration exploits
+        const airDelta = this.tuning.groundAcceleration * this.tuning.airControl * safeDt;
+        const diffX = targetVelX - this.velocity.x;
+        const diffZ = targetVelZ - this.velocity.z;
+        const diffLen = Math.hypot(diffX, diffZ);
+        if (diffLen > 0.0001) {
+          const s = Math.min(1, airDelta / diffLen);
+          this.velocity.x += diffX * s;
+          this.velocity.z += diffZ * s;
+        }
+      }
     }
 
-    // 4. Jump trigger (coyote time + jump buffer)
+    // 6. Jump trigger (coyote time + jump buffer; cancels crouch-slide cleanly)
     let jumpedThisFrame = false;
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+      if (this.slideTimer > 0) {
+        this.slideTimer = 0;
+        this.crouchToggled = false;
+      }
       this.velocity.y = this.tuning.jumpVelocity;
       this.grounded = false;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       jumpedThisFrame = true;
-      this.eventBus.emit('audio:play', { id: 'jump', volume: 0.65 });
+      this.eventBus.emit('audio:play', { id: 'jump', volume: 0.6 });
     }
 
-    // 5. Horizontal displacement with smooth ramp/escalator step-up assist
+    // 7. Horizontal displacement with smooth ramp/escalator step-up & wall sliding
     const horizDisp = new Vector3(this.velocity.x * safeDt, 0, this.velocity.z * safeDt);
-    this.moveHorizontalWithStepAssist(horizDisp);
+    this.moveHorizontalWithStepAndSlide(horizDisp);
 
-    // 6. Vertical displacement + gravity + slope-stick + landing detection
+    // 8. Vertical displacement + gravity + slope-stick + landing weight
     const preImpactVelY = this.velocity.y;
     if (this.grounded && !jumpedThisFrame) {
-      // Stick smoothly to descending ramps/escalators without bouncing
       const postGround = this.probeGround(0.45);
       if (postGround.grounded) {
         const targetCenterY = postGround.groundY + this.currentHalfHeight + 0.005;
@@ -495,7 +723,6 @@ export class PlayerController implements IPlayerSubsystem {
         this.velocity.y = 0;
         this.grounded = true;
       } else {
-        // Walked off a ledge -> enter airborne cleanly
         this.grounded = false;
         this.velocity.y = -this.tuning.gravity * safeDt;
         this.collider.moveWithCollisions(new Vector3(0, this.velocity.y * safeDt, 0));
@@ -511,12 +738,10 @@ export class PlayerController implements IPlayerSubsystem {
       this.collider.moveWithCollisions(new Vector3(0, intendedDy, 0));
       const actualDy = this.collider.position.y - beforeY;
 
-      // Ceiling bonk check
       if (intendedDy > 0.002 && actualDy < intendedDy * 0.25) {
         this.velocity.y = 0;
       }
 
-      // Check landing
       if (this.velocity.y <= 0) {
         const landingGround = this.probeGround(0.16);
         if (landingGround.grounded) {
@@ -529,11 +754,12 @@ export class PlayerController implements IPlayerSubsystem {
             const fallSpeed = Math.abs(preImpactVelY);
             if (!this.wasGrounded && fallSpeed >= this.tuning.landThumpMinSpeed) {
               const strength = clamp(
-                (fallSpeed - this.tuning.landThumpMinSpeed) / 10,
-                0.2,
+                (fallSpeed - this.tuning.landThumpMinSpeed) / 9.5,
+                0.22,
                 1.0
               );
-              this.landDipVelocity = -strength * 1.45;
+              this.landDipVelocity = -strength * 1.55;
+              this.landingJolt = Math.max(this.landingJolt, strength);
               this.eventBus.emit('audio:play', {
                 id: 'land',
                 volume: clamp(0.35 + strength * 0.55, 0.35, 0.9),
@@ -550,22 +776,23 @@ export class PlayerController implements IPlayerSubsystem {
       }
     }
 
-    // Safety floor clamp in case geometry ever has a void gap below the airport
+    // Safety floor clamp
     if (!Number.isFinite(this.collider.position.y) || this.collider.position.y < -40) {
       const cp = this.health.getCheckpoint();
       this.teleport(cp.position, cp.rotationY);
       return;
     }
 
-    // 7. Walk bob, landing thump spring, footsteps & camera placement
+    // 9. Camera roll, walk bob, landing spring, footsteps & camera placement
     this.updateCameraPolish(safeDt);
 
-    // 8. Zone boundary tracking
+    // 10. Zone boundary tracking
     this.updateZoneTracking();
   }
 
   private updateCrouchState(dt: number): void {
     const wantsCrouch =
+      this.slideTimer > 0 ||
       this.crouchToggled ||
       this.keys.has('ControlLeft') ||
       this.keys.has('ControlRight');
@@ -573,7 +800,6 @@ export class PlayerController implements IPlayerSubsystem {
     if (wantsCrouch) {
       this.isCrouchingState = true;
     } else if (this.isCrouchingState) {
-      // Only stand up if there is headroom above the player
       if (this.hasHeadroomToStand()) {
         this.isCrouchingState = false;
       }
@@ -581,16 +807,28 @@ export class PlayerController implements IPlayerSubsystem {
 
     const targetHalfHeight =
       (this.isCrouchingState ? this.tuning.crouchHeight : this.tuning.standingHeight) * 0.5;
-    const targetEyeHeight = this.isCrouchingState
-      ? this.tuning.crouchEyeHeight
-      : this.tuning.standingEyeHeight;
+    const targetEyeHeight =
+      this.slideTimer > 0
+        ? this.tuning.slideEyeHeight
+        : this.isCrouchingState
+          ? this.tuning.crouchEyeHeight
+          : this.tuning.standingEyeHeight;
+
+    // Critically damped spring for buttery CoD crouch/slide eye-height transition
+    const stiffness = 175;
+    const damping = 24;
+    const force = (targetEyeHeight - this.currentEyeHeight) * stiffness - this.eyeHeightVel * damping;
+    this.eyeHeightVel += force * dt;
+    this.currentEyeHeight = clamp(
+      this.currentEyeHeight + this.eyeHeightVel * dt,
+      this.tuning.slideEyeHeight - 0.05,
+      this.tuning.standingEyeHeight + 0.05
+    );
 
     const lerpFactor = 1 - Math.exp(-this.tuning.crouchTransitionSpeed * dt);
     const prevHalfHeight = this.currentHalfHeight;
     this.currentHalfHeight += (targetHalfHeight - this.currentHalfHeight) * lerpFactor;
-    this.currentEyeHeight += (targetEyeHeight - this.currentEyeHeight) * lerpFactor;
 
-    // Keep feet anchored while transitioning height
     const halfDelta = this.currentHalfHeight - prevHalfHeight;
     if (Math.abs(halfDelta) > 0.00001) {
       this.collider.position.y += halfDelta;
@@ -614,7 +852,7 @@ export class PlayerController implements IPlayerSubsystem {
     return !hit?.hit;
   }
 
-  private moveHorizontalWithStepAssist(horizDisp: Vector3): void {
+  private moveHorizontalWithStepAndSlide(horizDisp: Vector3): void {
     const desiredDist = Math.hypot(horizDisp.x, horizDisp.z);
     if (desiredDist < 0.00005) return;
 
@@ -630,7 +868,6 @@ export class PlayerController implements IPlayerSubsystem {
       const blockedPos = this.collider.position.clone();
       const stepH = this.tuning.stepAssistHeight;
 
-      // Test upward headroom for the step lift
       this.collider.position.copyFrom(startPos);
       this.collider.moveWithCollisions(new Vector3(0, stepH, 0));
       const liftedY = this.collider.position.y;
@@ -644,7 +881,6 @@ export class PlayerController implements IPlayerSubsystem {
         );
 
         if (stepMovedDist > actualDist + 0.004) {
-          // Settle gently back down onto the stair/ramp surface
           const stepGround = this.probeGround(actualLift + 0.25);
           if (stepGround.grounded) {
             const newCenterY = stepGround.groundY + this.currentHalfHeight + 0.005;
@@ -657,8 +893,38 @@ export class PlayerController implements IPlayerSubsystem {
         }
       }
 
-      // Revert if step-up did not yield a valid walkable advance
       this.collider.position.copyFrom(blockedPos);
+
+      // Smooth oblique wall-slide assist when walking diagonally against walls/pillars
+      if (actualDist < desiredDist * 0.35 && desiredDist > 0.001) {
+        const dir = new Vector3(horizDisp.x / desiredDist, 0, horizDisp.z / desiredDist);
+        const probeRay = new Ray(
+          this.collider.position.clone(),
+          dir,
+          this.tuning.playerRadius + desiredDist + 0.12
+        );
+        const wallHit = this.scene.pickWithRay(probeRay, (mesh) =>
+          isWalkableCollisionMesh(mesh, this.collider)
+        );
+        if (wallHit?.hit) {
+          const n = wallHit.getNormal(true, true);
+          if (n && Math.abs(n.y) < 0.45) {
+            const nx = n.x;
+            const nz = n.z;
+            const nLen = Math.hypot(nx, nz);
+            if (nLen > 0.001) {
+              const ux = nx / nLen;
+              const uz = nz / nLen;
+              const dot = horizDisp.x * ux + horizDisp.z * uz;
+              if (dot < 0) {
+                const slideX = horizDisp.x - ux * dot;
+                const slideZ = horizDisp.z - uz * dot;
+                this.collider.moveWithCollisions(new Vector3(slideX * 0.85, 0, slideZ * 0.85));
+              }
+            }
+          }
+        }
+      }
     }
   }
 
@@ -668,7 +934,6 @@ export class PlayerController implements IPlayerSubsystem {
     const rayLength = probeOriginOffset + extraDepth;
     const r = this.tuning.playerRadius * 0.65;
 
-    // 5-point foot footprint ensures reliable detection on escalator edges and stair lips
     const offsets: Array<[number, number]> = [
       [0, 0],
       [r, 0],
@@ -714,11 +979,11 @@ export class PlayerController implements IPlayerSubsystem {
 
   private updateCameraPolish(dt: number): void {
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    const movingOnGround = this.grounded && horizSpeed > 0.35;
+    const movingOnGround = this.grounded && horizSpeed > 0.35 && this.slideTimer <= 0;
 
-    // Landing thump damped spring
-    const springK = 140;
-    const damping = 18;
+    // Landing thump spring
+    const springK = 150;
+    const damping = 19;
     const springForce = -springK * this.landDip - damping * this.landDipVelocity;
     this.landDipVelocity += springForce * dt;
     this.landDip = clamp(
@@ -727,19 +992,25 @@ export class PlayerController implements IPlayerSubsystem {
       0.04
     );
 
-    // Subtle walk bob & rhythmic footsteps
+    // Subtle CoD strafe & slide camera roll
+    const adsRollAtten = 1 - this.aim.getAdsProgress() * 0.82;
+    const slideRoll = this.slideTimer > 0 ? -0.055 : 0;
+    this.aim.setTargetCameraRoll(
+      -this.strafeSmooth * this.tuning.strafeCameraRollRad * adsRollAtten + slideRoll
+    );
+
+    // Walk bob & rhythmic footsteps
     const targetBobBlend = movingOnGround
       ? clamp(horizSpeed / this.tuning.walkSpeed, 0, 1.35) *
-        (this.adsActive ? this.tuning.adsBobAttenuation : 1.0)
+        (1 - this.aim.getAdsProgress() * (1 - this.tuning.adsBobAttenuation))
       : 0;
     this.bobBlend += (targetBobBlend - this.bobBlend) * (1 - Math.exp(-10 * dt));
 
     if (movingOnGround) {
-      const freqMult = this.isSprintingState
-        ? this.tuning.sprintBobMultiplier
-        : this.isCrouchingState
-          ? 0.65
-          : 1.0;
+      const freqMult =
+        1 +
+        (this.tuning.sprintBobMultiplier - 1) * this.sprintProgress -
+        (this.isCrouchingState ? 0.35 : 0);
       this.bobPhase += dt * this.tuning.walkBobFrequency * freqMult;
 
       const stepInterval = this.isSprintingState
@@ -752,7 +1023,7 @@ export class PlayerController implements IPlayerSubsystem {
         this.footstepTimer = 0;
         this.eventBus.emit('audio:play', {
           id: 'footstep',
-          volume: this.isCrouchingState ? 0.22 : this.isSprintingState ? 0.55 : 0.38,
+          volume: this.isCrouchingState ? 0.2 : this.isSprintingState ? 0.52 : 0.36,
           pitch: 0.92 + Math.random() * 0.16,
         });
       }
@@ -824,7 +1095,6 @@ export class PlayerController implements IPlayerSubsystem {
     const diff = playerPos.subtract(blastPos);
     const dist = diff.length();
 
-    // Scripted blasts apply shake here; grenade/canister blasts emit camera:shake directly
     if (source === 'scripted' && dist < radius * 2.4) {
       const shakeFactor = 1 - dist / (radius * 2.4);
       this.applyScreenShake(clamp(shakeFactor * 0.65, 0.12, 0.65), 0.35);
@@ -832,9 +1102,12 @@ export class PlayerController implements IPlayerSubsystem {
 
     if (dist > radius) return;
 
-    // Line-of-sight check so solid cover shields against explosion splash
     const dir = dist > 0.001 ? diff.scale(1 / dist) : Vector3.Up();
-    const losRay = new Ray(blastPos.add(new Vector3(0, 0.25, 0)), dir, Math.max(0.1, dist - 0.35));
+    const losRay = new Ray(
+      blastPos.add(new Vector3(0, 0.25, 0)),
+      dir,
+      Math.max(0.1, dist - 0.35)
+    );
     const coverHit = this.scene.pickWithRay(losRay, (mesh) =>
       isWalkableCollisionMesh(mesh, this.collider)
     );
@@ -866,6 +1139,7 @@ export class PlayerController implements IPlayerSubsystem {
 
     this.aim.dispose();
     this.health.dispose();
+    this.gamepad.dispose();
     this.collider.dispose();
   }
 }

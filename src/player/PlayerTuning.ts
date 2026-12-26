@@ -3,14 +3,21 @@ export interface PhysicsTuningConfig {
   walkSpeed: number;
   sprintSpeed: number;
   crouchSpeed: number;
+  slideInitialSpeed: number;
+  slideDurationSec: number;
+  slideCooldownSec: number;
   adsSpeedMultiplier: number;
   backpedalMultiplier: number;
   strafeMultiplier: number;
 
-  // Acceleration & friction
+  // Call of Duty weighted acceleration & snappy friction deceleration
   groundAcceleration: number;
-  groundDeceleration: number;
+  groundFriction: number;
+  counterStrafeMultiplier: number;
   airControl: number;
+  sprintRampInSec: number;
+  sprintRampOutSec: number;
+  sprintFovBoostDeg: number;
 
   // Jumping, gravity & fall damage
   jumpVelocity: number;
@@ -24,6 +31,7 @@ export interface PhysicsTuningConfig {
   // Player dimensions & collision
   standingEyeHeight: number;
   crouchEyeHeight: number;
+  slideEyeHeight: number;
   crouchTransitionSpeed: number;
   playerRadius: number;
   standingHeight: number;
@@ -31,12 +39,13 @@ export interface PhysicsTuningConfig {
   maxSlopeCosine: number;
   stepAssistHeight: number;
 
-  // Camera feel (walk bob, landing thump, footsteps)
+  // Camera feel (walk bob, landing thump, footsteps, strafe roll)
   walkBobFrequency: number;
   walkBobAmplitudeY: number;
   walkBobAmplitudeX: number;
   sprintBobMultiplier: number;
   adsBobAttenuation: number;
+  strafeCameraRollRad: number;
   landThumpMinSpeed: number;
   landThumpMaxDip: number;
   footstepIntervalWalk: number;
@@ -53,18 +62,25 @@ export interface PhysicsTuningConfig {
 }
 
 export const DEFAULT_PLAYER_TUNING: PhysicsTuningConfig = {
-  walkSpeed: 5.2,
-  sprintSpeed: 7.8,
-  crouchSpeed: 2.6,
-  adsSpeedMultiplier: 0.58,
+  walkSpeed: 5.4,
+  sprintSpeed: 8.1,
+  crouchSpeed: 2.75,
+  slideInitialSpeed: 10.4,
+  slideDurationSec: 0.5,
+  slideCooldownSec: 0.75,
+  adsSpeedMultiplier: 0.56,
   backpedalMultiplier: 0.85,
   strafeMultiplier: 0.95,
 
-  groundAcceleration: 38.0,
-  groundDeceleration: 34.0,
+  groundAcceleration: 42.0,
+  groundFriction: 11.8,
+  counterStrafeMultiplier: 1.65,
   airControl: 0.35,
+  sprintRampInSec: 0.16,
+  sprintRampOutSec: 0.13,
+  sprintFovBoostDeg: 7.0,
 
-  jumpVelocity: 5.6,
+  jumpVelocity: 5.8,
   gravity: 18.0,
   maxFallSpeed: 28.0,
   coyoteTimeSec: 0.1,
@@ -74,23 +90,25 @@ export const DEFAULT_PLAYER_TUNING: PhysicsTuningConfig = {
 
   standingEyeHeight: 1.68,
   crouchEyeHeight: 1.02,
-  crouchTransitionSpeed: 12.5,
+  slideEyeHeight: 0.86,
+  crouchTransitionSpeed: 14.0,
   playerRadius: 0.42,
   standingHeight: 1.82,
   crouchHeight: 1.15,
-  maxSlopeCosine: 0.58, // Safely climbs 35°-54° escalators & stairs without snagging
+  maxSlopeCosine: 0.58,
   stepAssistHeight: 0.38,
 
-  walkBobFrequency: 11.6, // ~1.85 Hz sinusoidal walk cycle (2*PI*1.85)
-  walkBobAmplitudeY: 0.032,
-  walkBobAmplitudeX: 0.018,
-  sprintBobMultiplier: 1.43,
-  adsBobAttenuation: 0.15,
-  landThumpMinSpeed: 4.0,
-  landThumpMaxDip: 0.09,
-  footstepIntervalWalk: 0.48,
-  footstepIntervalSprint: 0.33,
-  footstepIntervalCrouch: 0.65,
+  walkBobFrequency: 11.6,
+  walkBobAmplitudeY: 0.03,
+  walkBobAmplitudeX: 0.017,
+  sprintBobMultiplier: 1.44,
+  adsBobAttenuation: 0.12,
+  strafeCameraRollRad: 0.02, // ~1.15 deg crisp CoD lateral lean
+  landThumpMinSpeed: 3.6,
+  landThumpMaxDip: 0.1,
+  footstepIntervalWalk: 0.46,
+  footstepIntervalSprint: 0.32,
+  footstepIntervalCrouch: 0.64,
 
   maxHealth: 100,
   lowHealthThreshold: 30,
@@ -135,7 +153,6 @@ export function mergePhysicsTuning(
   assignNumber('healthRegenDelaySec', 'regenDelaySec', 'healthRegenDelaySec');
   assignNumber('healthRegenPerSec', 'regenPerSec', 'healthRegenPerSec');
 
-  // Ensure gravity is always stored as a positive downward magnitude
   if (result.gravity < 0) {
     result.gravity = Math.abs(result.gravity);
   }

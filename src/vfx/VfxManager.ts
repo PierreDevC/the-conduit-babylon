@@ -7,6 +7,7 @@ import {
   Mesh,
   MeshBuilder,
   ParticleSystem,
+  PBRMaterial,
   PointLight,
   Scene,
   StandardMaterial,
@@ -30,6 +31,16 @@ interface TimedEffect {
   cleanup: () => void;
 }
 
+interface ActiveShell {
+  mesh: Mesh;
+  velocity: Vector3;
+  rotVel: Vector3;
+  elapsed: number;
+  lifetime: number;
+  floorY: number;
+  bounces: number;
+}
+
 interface PooledLight {
   light: PointLight;
   remaining: number;
@@ -43,9 +54,10 @@ interface AseBeacon {
   baseVisibility: number;
 }
 
-const MAX_BULLET_DECALS = 48;
-const MAX_SCORCH_DECALS = 12;
-const MAX_POOLED_LIGHTS = 3;
+const MAX_BULLET_DECALS = 64;
+const MAX_SCORCH_DECALS = 16;
+const MAX_POOLED_LIGHTS = 4;
+const MAX_ACTIVE_SHELLS = 28;
 
 export class VfxManager implements IVfxSubsystem {
   private readonly scene: Scene;
@@ -64,9 +76,12 @@ export class VfxManager implements IVfxSubsystem {
   private readonly scorchMat: StandardMaterial;
   private readonly muzzleMat: StandardMaterial;
   private readonly aseOverlayRingMat: StandardMaterial;
+  private readonly brassShellMat: PBRMaterial;
+  private readonly shotgunShellMat: PBRMaterial;
 
   // Active transient effects & pools
   private readonly timedEffects: TimedEffect[] = [];
+  private readonly activeShells: ActiveShell[] = [];
   private readonly lightPool: PooledLight[] = [];
   private readonly bulletDecals: Mesh[] = [];
   private readonly scorchDecals: Mesh[] = [];
@@ -111,7 +126,7 @@ export class VfxManager implements IVfxSubsystem {
     this.muzzleMat = new StandardMaterial('vfx_muzzleMat', scene);
     this.muzzleMat.diffuseTexture = this.muzzleFlashTex;
     this.muzzleMat.emissiveTexture = this.muzzleFlashTex;
-    this.muzzleMat.emissiveColor = new Color3(1.0, 0.78, 0.35);
+    this.muzzleMat.emissiveColor = new Color3(1.0, 0.82, 0.42);
     this.muzzleMat.diffuseTexture.hasAlpha = true;
     this.muzzleMat.useAlphaFromDiffuseTexture = true;
     this.muzzleMat.alphaMode = Constants.ALPHA_ADD;
@@ -127,7 +142,17 @@ export class VfxManager implements IVfxSubsystem {
     this.aseOverlayRingMat.disableLighting = true;
     this.aseOverlayRingMat.backFaceCulling = false;
 
-    // Pre-allocate small dynamic point light pool so muzzle flashes & explosions stay 60 FPS
+    this.brassShellMat = new PBRMaterial('vfx_brassShellMat', scene);
+    this.brassShellMat.albedoColor = new Color3(0.88, 0.72, 0.28);
+    this.brassShellMat.metallic = 0.94;
+    this.brassShellMat.roughness = 0.22;
+
+    this.shotgunShellMat = new PBRMaterial('vfx_shotgunShellMat', scene);
+    this.shotgunShellMat.albedoColor = new Color3(0.76, 0.14, 0.12);
+    this.shotgunShellMat.metallic = 0.25;
+    this.shotgunShellMat.roughness = 0.36;
+
+    // Pre-allocate dynamic point light pool so muzzle flashes & explosions stay 60 FPS
     for (let i = 0; i < MAX_POOLED_LIGHTS; i++) {
       const light = new PointLight(`vfx_pool_light_${i}`, Vector3.Zero(), scene);
       light.intensity = 0;
@@ -165,12 +190,27 @@ export class VfxManager implements IVfxSubsystem {
 
     switch (evt.type) {
       case 'muzzle_flash':
-        this.spawnMuzzleFlash(pos, evt.intensity ?? 1.0, evt.color);
+        this.spawnMuzzleFlash(
+          pos,
+          evt.intensity ?? 1.0,
+          evt.color,
+          evt.direction ? toVector3(evt.direction) : undefined
+        );
         break;
       case 'tracer':
         if (evt.endPosition) {
           this.spawnTracer(pos, toVector3(evt.endPosition), evt.color ?? '#ffd27a', evt.durationSec ?? 0.08);
         }
+        break;
+      case 'shell_eject': {
+        const dir = evt.direction
+          ? toVector3(evt.direction)
+          : new Vector3(1, 0.4, 0);
+        this.spawnShellEject(pos, dir, evt.color === 'shotgun');
+        break;
+      }
+      case 'gunsmoke':
+        this.spawnGunsmoke(pos, evt.intensity ?? 1.0);
         break;
       case 'impact':
         this.spawnImpact(pos, normal, evt.surface ?? 'concrete');
@@ -214,10 +254,18 @@ export class VfxManager implements IVfxSubsystem {
   // Public Combat VFX Spawners
   // ==========================================================================
 
-  public spawnMuzzleFlash(position: Vector3, intensity = 1.0, colorHex?: string): void {
-    const size = 0.28 * Math.max(0.6, intensity);
+  /**
+   * Volumetric multi-card CoD muzzle flash (starburst billboards + forward flame cone + gunsmoke wisp + flash light).
+   */
+  public spawnMuzzleFlash(
+    position: Vector3,
+    intensity = 1.0,
+    colorHex?: string,
+    forwardDir?: Vector3
+  ): void {
+    const size = 0.28 * Math.max(0.55, intensity);
     const crossA = MeshBuilder.CreatePlane('vfx_mf_a', { size }, this.scene);
-    const crossB = MeshBuilder.CreatePlane('vfx_mf_b', { size }, this.scene);
+    const crossB = MeshBuilder.CreatePlane('vfx_mf_b', { size: size * 0.88 }, this.scene);
     crossA.position.copyFrom(position);
     crossB.position.copyFrom(position);
     crossA.billboardMode = Mesh.BILLBOARDMODE_ALL;
@@ -231,24 +279,133 @@ export class VfxManager implements IVfxSubsystem {
     crossA.renderingGroupId = 1;
     crossB.renderingGroupId = 1;
 
-    const lightColor = colorHex ? Color3.FromHexString(colorHex) : new Color3(1.0, 0.72, 0.32);
-    this.triggerFlashLight(position, lightColor, 14 * intensity, 9, 0.065);
+    // Optional volumetric forward flame plume card
+    let plume: Mesh | null = null;
+    if (forwardDir && forwardDir.lengthSquared() > 0.01) {
+      const dir = forwardDir.normalize();
+      plume = MeshBuilder.CreateCylinder(
+        'vfx_mf_plume',
+        { diameterTop: 0.02, diameterBottom: size * 0.55, height: size * 1.15, tessellation: 8 },
+        this.scene
+      );
+      plume.position.copyFrom(position.add(dir.scale(size * 0.45)));
+      const up = Vector3.Up();
+      const dot = Vector3.Dot(up, dir);
+      if (Math.abs(dot) > 0.999) {
+        plume.rotation.x = dot > 0 ? 0 : Math.PI;
+      } else {
+        plume.rotate(Vector3.Cross(up, dir).normalize(), Math.acos(Math.max(-1, Math.min(1, dot))));
+      }
+      plume.material = this.muzzleMat;
+      plume.isPickable = false;
+      plume.renderingGroupId = 1;
+    }
+
+    const lightColor = colorHex ? Color3.FromHexString(colorHex) : new Color3(1.0, 0.74, 0.34);
+    this.triggerFlashLight(position, lightColor, 15 * intensity, 9.5, 0.065);
+
+    // Subtle lingering gunsmoke wisp after the flash
+    this.spawnGunsmoke(position, 0.55 * intensity);
 
     this.timedEffects.push({
       elapsed: 0,
       duration: 0.055,
       update: (t) => {
-        const s = 1.0 + t * 0.45;
+        const s = 1.0 + t * 0.48;
         crossA.scaling.setAll(s);
         crossB.scaling.setAll(s * 0.85);
         crossA.visibility = 1 - t;
         crossB.visibility = 1 - t;
+        if (plume) {
+          plume.scaling.set(1 - t * 0.35, 1 + t * 0.5, 1 - t * 0.35);
+          plume.visibility = (1 - t) * 0.85;
+        }
       },
       cleanup: () => {
         crossA.dispose(false, false);
         crossB.dispose(false, false);
+        plume?.dispose(false, false);
       },
     });
+  }
+
+  /**
+   * Ejects a tumbling metallic brass (or red shotgun) shell casing from the weapon ejection port.
+   */
+  public spawnShellEject(position: Vector3, ejectDir: Vector3, isShotgunShell = false): void {
+    const dir = ejectDir.lengthSquared() > 0.001 ? ejectDir.normalize() : new Vector3(1, 0.4, 0).normalize();
+    const shell = MeshBuilder.CreateCylinder(
+      'vfx_shell',
+      {
+        diameter: isShotgunShell ? 0.018 : 0.0095,
+        height: isShotgunShell ? 0.052 : 0.024,
+        tessellation: 8,
+      },
+      this.scene
+    );
+    shell.position.copyFrom(position);
+    shell.material = isShotgunShell ? this.shotgunShellMat : this.brassShellMat;
+    shell.isPickable = false;
+    shell.checkCollisions = false;
+
+    const jitter = new Vector3(
+      (Math.random() - 0.5) * 0.45,
+      0.35 + Math.random() * 0.45,
+      (Math.random() - 0.5) * 0.45
+    );
+    const speed = isShotgunShell ? 2.1 : 2.6 + Math.random() * 0.8;
+    const velocity = dir.scale(speed).add(jitter);
+
+    const rotVel = new Vector3(
+      (Math.random() - 0.5) * 26,
+      (Math.random() - 0.5) * 26,
+      (Math.random() - 0.5) * 26
+    );
+
+    // Estimate local floor Y below player/emitter
+    const floorY = Math.max(position.y - 1.55, -7.0);
+
+    this.activeShells.push({
+      mesh: shell,
+      velocity,
+      rotVel,
+      elapsed: 0,
+      lifetime: 1.55,
+      floorY,
+      bounces: 0,
+    });
+
+    while (this.activeShells.length > MAX_ACTIVE_SHELLS) {
+      const oldest = this.activeShells.shift();
+      oldest?.mesh.dispose(false, false);
+    }
+  }
+
+  /**
+   * Lingering gunsmoke wisps curling upward from barrel / breech after shots.
+   */
+  public spawnGunsmoke(position: Vector3, intensity = 1.0): void {
+    const count = Math.max(4, Math.round(7 * intensity));
+    const ps = new ParticleSystem('vfx_gunsmoke', count + 2, this.scene);
+    ps.particleTexture = this.softParticleTex;
+    ps.emitter = position.clone();
+    ps.color1 = new Color4(0.72, 0.75, 0.78, 0.24 * Math.min(1.4, intensity));
+    ps.color2 = new Color4(0.45, 0.48, 0.52, 0.16 * Math.min(1.4, intensity));
+    ps.colorDead = new Color4(0.35, 0.38, 0.42, 0.0);
+    ps.minSize = 0.05;
+    ps.maxSize = 0.24 * Math.max(0.7, intensity);
+    ps.minLifeTime = 0.28;
+    ps.maxLifeTime = 0.65;
+    ps.emitRate = 0;
+    ps.manualEmitCount = count;
+    ps.gravity = new Vector3(0, 0.55, 0);
+    ps.direction1 = new Vector3(-0.22, 0.2, -0.22);
+    ps.direction2 = new Vector3(0.22, 0.65, 0.22);
+    ps.minEmitPower = 0.2;
+    ps.maxEmitPower = 0.65;
+    ps.disposeOnStop = true;
+    ps.targetStopDuration = 0.04;
+    ps.start();
   }
 
   public spawnTracer(
@@ -263,7 +420,7 @@ export class VfxManager implements IVfxSubsystem {
 
     const beam = MeshBuilder.CreateCylinder(
       'vfx_tracer',
-      { diameter: 0.022, height: dist, tessellation: 5 },
+      { diameter: 0.02, height: dist, tessellation: 5 },
       this.scene
     );
     const mid = start.add(delta.scale(0.5));
@@ -312,43 +469,43 @@ export class VfxManager implements IVfxSubsystem {
     }
 
     if (surface === 'metal' || surface === 'energy') {
-      this.spawnSparkBurst(position, normal, surface === 'energy' ? 1.2 : 0.9, surface === 'energy');
+      this.spawnSparkBurst(position, normal, surface === 'energy' ? 1.25 : 0.95, surface === 'energy');
       this.spawnBulletHoleDecal(position, normal, 0.14);
       return;
     }
 
-    // Concrete / Tile / Glass / Carpet impact dust or shard puff
-    const ps = new ParticleSystem('vfx_impact_dust', 22, this.scene);
+    // Concrete / Tile / Glass / Carpet impact dust or shattering glass shards
+    const isGlass = surface === 'glass';
+    const ps = new ParticleSystem('vfx_impact_dust', isGlass ? 32 : 24, this.scene);
     ps.particleTexture = this.softParticleTex;
     ps.emitter = position.add(normal.scale(0.03));
 
-    const isGlass = surface === 'glass';
-    ps.color1 = isGlass ? new Color4(0.75, 0.92, 1.0, 0.95) : new Color4(0.75, 0.74, 0.7, 0.85);
-    ps.color2 = isGlass ? new Color4(0.45, 0.75, 0.95, 0.7) : new Color4(0.42, 0.44, 0.46, 0.6);
+    ps.color1 = isGlass ? new Color4(0.82, 0.95, 1.0, 0.95) : new Color4(0.76, 0.74, 0.7, 0.85);
+    ps.color2 = isGlass ? new Color4(0.5, 0.78, 0.96, 0.75) : new Color4(0.42, 0.44, 0.46, 0.6);
     ps.colorDead = new Color4(0.25, 0.25, 0.25, 0.0);
 
-    ps.minSize = isGlass ? 0.03 : 0.08;
-    ps.maxSize = isGlass ? 0.09 : 0.24;
+    ps.minSize = isGlass ? 0.035 : 0.08;
+    ps.maxSize = isGlass ? 0.11 : 0.26;
     ps.minLifeTime = 0.16;
-    ps.maxLifeTime = 0.42;
+    ps.maxLifeTime = isGlass ? 0.55 : 0.44;
     ps.emitRate = 0;
-    ps.manualEmitCount = isGlass ? 20 : 14;
-    ps.gravity = new Vector3(0, isGlass ? -9.5 : -2.2, 0);
+    ps.manualEmitCount = isGlass ? 26 : 16;
+    ps.gravity = new Vector3(0, isGlass ? -11.5 : -3.4, 0);
 
-    const spread = 0.7;
-    ps.direction1 = normal.scale(2.5).add(new Vector3(-spread, -spread, -spread));
-    ps.direction2 = normal.scale(4.5).add(new Vector3(spread, spread, spread));
-    ps.minEmitPower = 1.0;
-    ps.maxEmitPower = isGlass ? 3.8 : 2.2;
+    const spread = isGlass ? 1.15 : 0.75;
+    ps.direction1 = normal.scale(2.4).add(new Vector3(-spread, -spread * 0.5, -spread));
+    ps.direction2 = normal.scale(4.8).add(new Vector3(spread, spread, spread));
+    ps.minEmitPower = 1.2;
+    ps.maxEmitPower = isGlass ? 4.6 : 2.6;
     ps.disposeOnStop = true;
     ps.targetStopDuration = 0.05;
     ps.start();
 
-    this.spawnBulletHoleDecal(position, normal, isGlass ? 0.22 : 0.16);
+    this.spawnBulletHoleDecal(position, normal, isGlass ? 0.24 : 0.16);
   }
 
   public spawnBlood(position: Vector3, normal: Vector3): void {
-    const ps = new ParticleSystem('vfx_blood', 26, this.scene);
+    const ps = new ParticleSystem('vfx_blood', 28, this.scene);
     ps.particleTexture = this.softParticleTex;
     ps.emitter = position.clone();
     ps.color1 = new Color4(0.78, 0.05, 0.06, 0.95);
@@ -358,7 +515,7 @@ export class VfxManager implements IVfxSubsystem {
     ps.maxSize = 0.22;
     ps.minLifeTime = 0.18;
     ps.maxLifeTime = 0.45;
-    ps.manualEmitCount = 20;
+    ps.manualEmitCount = 22;
     ps.emitRate = 0;
     ps.gravity = new Vector3(0, -6.5, 0);
     ps.direction1 = normal.scale(1.8).add(new Vector3(-1.1, -0.4, -1.1));
@@ -376,7 +533,7 @@ export class VfxManager implements IVfxSubsystem {
     intensity = 1.0,
     isCyanEnergy = false
   ): void {
-    const count = Math.round(24 * intensity);
+    const count = Math.round(28 * intensity);
     const ps = new ParticleSystem('vfx_sparks', count, this.scene);
     ps.particleTexture = this.softParticleTex;
     ps.emitter = position.add(normal.scale(0.04));
@@ -385,32 +542,32 @@ export class VfxManager implements IVfxSubsystem {
       ps.color1 = new Color4(0.4, 0.95, 1.0, 1.0);
       ps.color2 = new Color4(0.15, 0.65, 1.0, 0.9);
     } else {
-      ps.color1 = new Color4(1.0, 0.92, 0.55, 1.0);
-      ps.color2 = new Color4(1.0, 0.45, 0.1, 0.95);
+      ps.color1 = new Color4(1.0, 0.94, 0.6, 1.0);
+      ps.color2 = new Color4(1.0, 0.46, 0.1, 0.95);
     }
     ps.colorDead = new Color4(0.4, 0.1, 0.0, 0.0);
     ps.blendMode = ParticleSystem.BLENDMODE_ADD;
-    ps.minSize = 0.03;
-    ps.maxSize = 0.09;
-    ps.minLifeTime = 0.12;
-    ps.maxLifeTime = 0.36;
+    ps.minSize = 0.028;
+    ps.maxSize = 0.095;
+    ps.minLifeTime = 0.14;
+    ps.maxLifeTime = 0.4;
     ps.manualEmitCount = count;
     ps.emitRate = 0;
-    ps.gravity = new Vector3(0, -10.5, 0);
-    ps.direction1 = normal.scale(2.5).add(new Vector3(-1.8, -0.5, -1.8));
-    ps.direction2 = normal.scale(5.5).add(new Vector3(1.8, 2.5, 1.8));
-    ps.minEmitPower = 1.5;
-    ps.maxEmitPower = 4.2;
+    ps.gravity = new Vector3(0, -11.5, 0);
+    ps.direction1 = normal.scale(2.5).add(new Vector3(-1.9, -0.5, -1.9));
+    ps.direction2 = normal.scale(5.8).add(new Vector3(1.9, 2.6, 1.9));
+    ps.minEmitPower = 1.6;
+    ps.maxEmitPower = 4.6;
     ps.disposeOnStop = true;
     ps.targetStopDuration = 0.05;
     ps.start();
 
     this.triggerFlashLight(
       position,
-      isCyanEnergy ? new Color3(0.2, 0.85, 1.0) : new Color3(1.0, 0.65, 0.25),
-      7 * intensity,
-      6,
-      0.06
+      isCyanEnergy ? new Color3(0.2, 0.85, 1.0) : new Color3(1.0, 0.68, 0.25),
+      8 * intensity,
+      6.5,
+      0.065
     );
   }
 
@@ -483,7 +640,7 @@ export class VfxManager implements IVfxSubsystem {
     shockwave.material = shockMat;
 
     // 3. Fire + Embers + Smoke particle burst
-    const firePs = new ParticleSystem('vfx_blast_fire', 80, this.scene);
+    const firePs = new ParticleSystem('vfx_blast_fire', 85, this.scene);
     firePs.particleTexture = this.softParticleTex;
     firePs.emitter = position.clone();
     firePs.color1 = new Color4(1.0, 0.85, 0.35, 1.0);
@@ -493,39 +650,39 @@ export class VfxManager implements IVfxSubsystem {
     firePs.minSize = 0.45 * intensity;
     firePs.maxSize = 1.45 * intensity;
     firePs.minLifeTime = 0.28;
-    firePs.maxLifeTime = 0.72;
-    firePs.manualEmitCount = 65;
+    firePs.maxLifeTime = 0.75;
+    firePs.manualEmitCount = 72;
     firePs.emitRate = 0;
     firePs.gravity = new Vector3(0, 2.6, 0);
     firePs.createSphereEmitter(0.4);
     firePs.minEmitPower = 3.5;
-    firePs.maxEmitPower = 9.5 * intensity;
+    firePs.maxEmitPower = 9.8 * intensity;
     firePs.disposeOnStop = true;
     firePs.targetStopDuration = 0.08;
     firePs.start();
 
-    const smokePs = new ParticleSystem('vfx_blast_smoke', 45, this.scene);
+    const smokePs = new ParticleSystem('vfx_blast_smoke', 48, this.scene);
     smokePs.particleTexture = this.softParticleTex;
     smokePs.emitter = position.add(new Vector3(0, 0.3, 0));
     smokePs.color1 = new Color4(0.24, 0.22, 0.2, 0.72);
     smokePs.color2 = new Color4(0.1, 0.1, 0.11, 0.55);
     smokePs.colorDead = new Color4(0.05, 0.05, 0.05, 0.0);
-    smokePs.minSize = 0.8;
-    smokePs.maxSize = 2.6 * intensity;
-    smokePs.minLifeTime = 0.75;
-    smokePs.maxLifeTime = 1.65;
-    smokePs.manualEmitCount = 34;
+    smokePs.minSize = 0.85;
+    smokePs.maxSize = 2.7 * intensity;
+    smokePs.minLifeTime = 0.8;
+    smokePs.maxLifeTime = 1.75;
+    smokePs.manualEmitCount = 38;
     smokePs.emitRate = 0;
     smokePs.gravity = new Vector3(0, 1.8, 0);
     smokePs.createSphereEmitter(0.6);
     smokePs.minEmitPower = 1.2;
-    smokePs.maxEmitPower = 4.2;
+    smokePs.maxEmitPower = 4.4;
     smokePs.disposeOnStop = true;
     smokePs.targetStopDuration = 0.1;
     smokePs.start();
 
     // 4. Dynamic bright explosion light
-    this.triggerFlashLight(position.add(new Vector3(0, 0.6, 0)), flashColor, 48 * intensity, radius * 3.2, 0.36);
+    this.triggerFlashLight(position.add(new Vector3(0, 0.6, 0)), flashColor, 48 * intensity, radius * 3.2, 0.38);
 
     // 5. Persistent ground scorch decal
     this.spawnScorchDecal(new Vector3(position.x, Math.max(0.02, position.y - 0.45), position.z), radius * 0.55);
@@ -642,7 +799,6 @@ export class VfxManager implements IVfxSubsystem {
     this.aseActive = active;
 
     if (active) {
-      // Save original fog & shift into Conduit ASE cyan scan spectrum
       this.savedFogColor = this.scene.fogColor.clone();
       this.savedFogDensity = this.scene.fogDensity;
       this.scene.fogColor = new Color3(0.03, 0.16, 0.24);
@@ -688,7 +844,7 @@ export class VfxManager implements IVfxSubsystem {
     beaconMesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
     beaconMesh.material = this.aseOverlayRingMat;
     beaconMesh.isPickable = false;
-    beaconMesh.renderingGroupId = 2; // Draws visibly through walls when ASE is active!
+    beaconMesh.renderingGroupId = 2; // Draws visibly through walls when ASE is active
     beaconMesh.position.copyFrom(targetMesh.getAbsolutePosition());
 
     const baseVisibility = targetMesh.visibility;
@@ -794,6 +950,45 @@ export class VfxManager implements IVfxSubsystem {
       }
     }
 
+    // Update ejected tumbling brass shell casings
+    for (let i = this.activeShells.length - 1; i >= 0; i--) {
+      const s = this.activeShells[i];
+      s.elapsed += dt;
+      if (s.elapsed >= s.lifetime) {
+        s.mesh.dispose(false, false);
+        this.activeShells.splice(i, 1);
+        continue;
+      }
+
+      s.velocity.y -= 13.5 * dt;
+      s.mesh.position.addInPlaceFromFloats(
+        s.velocity.x * dt,
+        s.velocity.y * dt,
+        s.velocity.z * dt
+      );
+      s.mesh.rotation.addInPlaceFromFloats(
+        s.rotVel.x * dt,
+        s.rotVel.y * dt,
+        s.rotVel.z * dt
+      );
+
+      if (s.mesh.position.y <= s.floorY && s.velocity.y < 0) {
+        s.mesh.position.y = s.floorY;
+        s.velocity.y = -s.velocity.y * 0.38;
+        s.velocity.x *= 0.62;
+        s.velocity.z *= 0.62;
+        s.rotVel.scaleInPlace(0.55);
+        s.bounces += 1;
+        if (s.bounces === 1) {
+          this.eventBus.emit('audio:play', { id: 'shell_casing', volume: 0.35 });
+        }
+      }
+
+      if (s.elapsed > s.lifetime - 0.35) {
+        s.mesh.visibility = Math.max(0, (s.lifetime - s.elapsed) / 0.35);
+      }
+    }
+
     // Decay pooled dynamic flash lights
     for (const slot of this.lightPool) {
       if (slot.remaining > 0) {
@@ -837,6 +1032,11 @@ export class VfxManager implements IVfxSubsystem {
     }
     this.timedEffects.length = 0;
 
+    for (const s of this.activeShells) {
+      s.mesh.dispose(false, false);
+    }
+    this.activeShells.length = 0;
+
     for (const d of this.bulletDecals) {
       d.dispose(false, false);
     }
@@ -871,6 +1071,8 @@ export class VfxManager implements IVfxSubsystem {
     this.scorchMat.dispose(false, false);
     this.muzzleMat.dispose(false, false);
     this.aseOverlayRingMat.dispose(false, false);
+    this.brassShellMat.dispose(false, false);
+    this.shotgunShellMat.dispose(false, false);
 
     this.softParticleTex.dispose();
     this.muzzleFlashTex.dispose();
@@ -880,7 +1082,7 @@ export class VfxManager implements IVfxSubsystem {
   }
 
   // ==========================================================================
-  // Procedural Canvas VFX Textures (Zero External Assets)
+  // Procedural Canvas VFX Textures (Zero External Assets, invertY = true)
   // ==========================================================================
 
   private createSoftParticleTexture(): DynamicTexture {
@@ -907,23 +1109,23 @@ export class VfxManager implements IVfxSubsystem {
     ctx.clearRect(0, 0, size, size);
 
     const g = ctx.createRadialGradient(c, c, 4, c, c, c);
-    g.addColorStop(0, 'rgba(255,255,240,1)');
-    g.addColorStop(0.3, 'rgba(255,200,80,0.9)');
-    g.addColorStop(0.65, 'rgba(255,105,20,0.4)');
+    g.addColorStop(0, 'rgba(255,255,245,1)');
+    g.addColorStop(0.28, 'rgba(255,205,85,0.92)');
+    g.addColorStop(0.65, 'rgba(255,110,20,0.42)');
     g.addColorStop(1, 'rgba(255,60,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
 
     // 6-point sharp starburst rays
-    ctx.fillStyle = 'rgba(255,245,190,0.9)';
+    ctx.fillStyle = 'rgba(255,248,200,0.92)';
     for (let i = 0; i < 6; i++) {
       ctx.save();
       ctx.translate(c, c);
       ctx.rotate((i * Math.PI) / 3);
       ctx.beginPath();
-      ctx.moveTo(0, -c * 0.92);
+      ctx.moveTo(0, -c * 0.94);
       ctx.lineTo(8, 0);
-      ctx.lineTo(0, c * 0.92);
+      ctx.lineTo(0, c * 0.94);
       ctx.lineTo(-8, 0);
       ctx.closePath();
       ctx.fill();
@@ -942,14 +1144,14 @@ export class VfxManager implements IVfxSubsystem {
     ctx.clearRect(0, 0, size, size);
 
     const g = ctx.createRadialGradient(c, c, 3, c, c, 26);
-    g.addColorStop(0, 'rgba(10,10,12,0.96)');
-    g.addColorStop(0.35, 'rgba(28,28,30,0.82)');
-    g.addColorStop(0.68, 'rgba(90,90,92,0.35)');
+    g.addColorStop(0, 'rgba(8,8,10,0.96)');
+    g.addColorStop(0.35, 'rgba(26,26,28,0.85)');
+    g.addColorStop(0.68, 'rgba(92,92,94,0.38)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
 
-    ctx.strokeStyle = 'rgba(30,30,32,0.75)';
+    ctx.strokeStyle = 'rgba(28,28,30,0.78)';
     ctx.lineWidth = 1.5;
     for (let i = 0; i < 7; i++) {
       const a = (i * Math.PI * 2) / 7 + 0.3;
@@ -971,9 +1173,9 @@ export class VfxManager implements IVfxSubsystem {
     ctx.clearRect(0, 0, size, size);
 
     const g = ctx.createRadialGradient(c, c, 8, c, c, c);
-    g.addColorStop(0, 'rgba(8,8,8,0.92)');
-    g.addColorStop(0.45, 'rgba(20,16,14,0.72)');
-    g.addColorStop(0.8, 'rgba(30,24,18,0.25)');
+    g.addColorStop(0, 'rgba(8,8,8,0.94)');
+    g.addColorStop(0.45, 'rgba(20,16,14,0.74)');
+    g.addColorStop(0.8, 'rgba(30,24,18,0.28)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);

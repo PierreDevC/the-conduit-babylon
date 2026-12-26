@@ -16,6 +16,7 @@ export type ProceduralMaterialId =
   | 'brushed_metal'
   | 'dark_gunmetal'
   | 'chrome_steel'
+  | 'wood_panel'
   | 'glass_window'
   | 'glass_frosted'
   | 'departure_board'
@@ -58,13 +59,24 @@ export interface TextureMapSet {
 
 export interface ProceduralTextureOptions {
   /**
-   * Optional verified local URLs (e.g. from public/assets/extracted/ once confirmed present).
-   * Keys match ProceduralMaterialId. Never blindly probed to prevent 404 console noise.
+   * Optional verified local URLs. Keys match ProceduralMaterialId.
+   * Never blindly probed to prevent 404 console noise.
    */
   extractedOverrides?: Partial<Record<ProceduralMaterialId, string>>;
 }
 
-// Deterministic PRNG for repeatable high-craft noise across sessions
+interface PhotographicPbrOptions {
+  albedoTint?: Color3;
+  uScale?: number;
+  vScale?: number;
+  bumpLevel?: number;
+  roughness?: number;
+  metallic?: number;
+  envIntensity?: number;
+  clearCoatIntensity?: number;
+  clearCoatRoughness?: number;
+}
+
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -89,14 +101,11 @@ function createDynamicCanvas(
   tex.wrapV = Texture.WRAP_ADDRESSMODE;
   tex.uScale = uScale;
   tex.vScale = vScale;
-  tex.anisotropicFilteringLevel = 4;
+  tex.anisotropicFilteringLevel = 8;
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
   return { tex, ctx };
 }
 
-/**
- * Converts a grayscale height buffer (0..255) into a crisp tangent-space normal map DynamicTexture.
- */
 function buildNormalFromHeight(
   name: string,
   size: number,
@@ -149,9 +158,6 @@ function buildNormalFromHeight(
   return tex;
 }
 
-/**
- * Generates an ORM (R=AO, G=Roughness, B=Metallic) DynamicTexture from scalar arrays.
- */
 function buildOrmTexture(
   name: string,
   size: number,
@@ -177,7 +183,7 @@ function buildOrmTexture(
   return tex;
 }
 
-function configureOrmMaterial(mat: PBRMaterial, orm: DynamicTexture): void {
+function configureOrmMaterial(mat: PBRMaterial, orm: Texture): void {
   mat.metallicTexture = orm;
   mat.useAmbientOcclusionFromMetallicTextureRed = true;
   mat.useRoughnessFromMetallicTextureAlpha = false;
@@ -185,6 +191,26 @@ function configureOrmMaterial(mat: PBRMaterial, orm: DynamicTexture): void {
   mat.useMetallnessFromMetallicTextureBlue = true;
   mat.metallic = 1.0;
   mat.roughness = 1.0;
+}
+
+function cloneTextureForTiling(source: Texture, uScale: number, vScale: number): Texture {
+  if (uScale === 1 && vScale === 1) {
+    source.anisotropicFilteringLevel = 8;
+    source.wrapU = Texture.WRAP_ADDRESSMODE;
+    source.wrapV = Texture.WRAP_ADDRESSMODE;
+    return source;
+  }
+  const cloned = source.clone();
+  if (!cloned) {
+    source.anisotropicFilteringLevel = 8;
+    return source;
+  }
+  cloned.uScale = uScale;
+  cloned.vScale = vScale;
+  cloned.anisotropicFilteringLevel = 8;
+  cloned.wrapU = Texture.WRAP_ADDRESSMODE;
+  cloned.wrapV = Texture.WRAP_ADDRESSMODE;
+  return cloned;
 }
 
 export class ProceduralTextureLibrary {
@@ -203,10 +229,6 @@ export class ProceduralTextureLibrary {
     this.overrides = options.extractedOverrides ?? {};
   }
 
-  /**
-   * Registers the entire suite of Quantum3-inspired airport & Conduit PBR materials
-   * into the shared AssetRegistry.
-   */
   public registerAll(): Record<ProceduralMaterialId, PBRMaterial> {
     const ids: ProceduralMaterialId[] = [
       'airport_terrazzo',
@@ -216,6 +238,7 @@ export class ProceduralTextureLibrary {
       'brushed_metal',
       'dark_gunmetal',
       'chrome_steel',
+      'wood_panel',
       'glass_window',
       'glass_frosted',
       'departure_board',
@@ -272,7 +295,7 @@ export class ProceduralTextureLibrary {
         Texture.TRILINEAR_SAMPLINGMODE,
         undefined,
         () => {
-          // On load error, silently retain procedural albedo already assigned on mat
+          // Silently retain fallback albedo on load failure
         }
       );
       mat.albedoTexture = overrideTex;
@@ -288,22 +311,141 @@ export class ProceduralTextureLibrary {
     return tex;
   }
 
+  /**
+   * Attempts to construct a photographic 1K PBR material from preloaded Poly Haven maps
+   * (`pbr:<pbrKey>:albedo`, `pbr:<pbrKey>:normal`, `pbr:<pbrKey>:arm`).
+   * Returns null if not preloaded so callers seamlessly fall back to procedural PBR.
+   */
+  private tryBuildPhotographicPbr(
+    id: ProceduralMaterialId,
+    pbrKey: string,
+    opts: PhotographicPbrOptions = {}
+  ): PBRMaterial | null {
+    const albedoSrc = this.assets.getTexture<Texture>(`pbr:${pbrKey}:albedo`);
+    if (!albedoSrc) return null;
+
+    const normalSrc = this.assets.getTexture<Texture>(`pbr:${pbrKey}:normal`);
+    const armSrc = this.assets.getTexture<Texture>(`pbr:${pbrKey}:arm`);
+
+    const uScale = opts.uScale ?? 1;
+    const vScale = opts.vScale ?? 1;
+
+    const mat = new PBRMaterial(id, this.scene);
+    mat.albedoTexture = cloneTextureForTiling(albedoSrc, uScale, vScale);
+    if (opts.albedoTint) {
+      mat.albedoColor = opts.albedoTint;
+    } else {
+      mat.albedoColor = Color3.White();
+    }
+
+    if (normalSrc) {
+      const nrm = cloneTextureForTiling(normalSrc, uScale, vScale);
+      mat.bumpTexture = nrm;
+      mat.bumpTexture.level = opts.bumpLevel ?? 0.9;
+      mat.invertNormalMapX = false;
+      mat.invertNormalMapY = false;
+    }
+
+    if (armSrc) {
+      const arm = cloneTextureForTiling(armSrc, uScale, vScale);
+      configureOrmMaterial(mat, arm);
+      mat.metallic = opts.metallic ?? 1.0;
+      mat.roughness = opts.roughness ?? 1.0;
+    } else {
+      mat.metallic = opts.metallic ?? 0.1;
+      mat.roughness = opts.roughness ?? 0.55;
+    }
+
+    mat.environmentIntensity = opts.envIntensity ?? 1.0;
+
+    if (opts.clearCoatIntensity && opts.clearCoatIntensity > 0) {
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = opts.clearCoatIntensity;
+      mat.clearCoat.roughness = opts.clearCoatRoughness ?? 0.14;
+      mat.clearCoat.indexOfRefraction = 1.5;
+    }
+
+    return mat;
+  }
+
   private createMaterial(id: ProceduralMaterialId): PBRMaterial {
     switch (id) {
       case 'airport_terrazzo':
-        return this.buildAirportTerrazzo();
+        return (
+          this.tryBuildPhotographicPbr(id, 'airport_terrazzo', {
+            albedoTint: new Color3(0.68, 0.72, 0.76),
+            bumpLevel: 0.75,
+            roughness: 0.62,
+            metallic: 0.18,
+            envIntensity: 1.25,
+            clearCoatIntensity: 0.75,
+            clearCoatRoughness: 0.13,
+          }) ?? this.buildAirportTerrazzo()
+        );
       case 'airport_checker_tile':
         return this.buildAirportCheckerTile();
       case 'airport_concrete_wall':
-        return this.buildConcreteWall(id, false);
+        return (
+          this.tryBuildPhotographicPbr(id, 'airport_concrete', {
+            albedoTint: new Color3(0.84, 0.86, 0.89),
+            bumpLevel: 0.95,
+            roughness: 0.92,
+            metallic: 0.12,
+            envIntensity: 0.85,
+          }) ?? this.buildConcreteWall(id, false)
+        );
       case 'airport_concrete_dark':
-        return this.buildConcreteWall(id, true);
+        return (
+          this.tryBuildPhotographicPbr(id, 'airport_concrete', {
+            albedoTint: new Color3(0.44, 0.48, 0.54),
+            bumpLevel: 1.05,
+            roughness: 0.88,
+            metallic: 0.18,
+            envIntensity: 0.9,
+          }) ?? this.buildConcreteWall(id, true)
+        );
       case 'brushed_metal':
-        return this.buildBrushedMetal(id, '#8e98a4', 0.85, 0.28);
+        return (
+          this.tryBuildPhotographicPbr(id, 'brushed_metal', {
+            albedoTint: new Color3(0.86, 0.9, 0.94),
+            bumpLevel: 0.7,
+            roughness: 0.72,
+            metallic: 0.96,
+            envIntensity: 1.2,
+          }) ?? this.buildBrushedMetal(id, '#8e98a4', 0.85, 0.28)
+        );
       case 'dark_gunmetal':
-        return this.buildBrushedMetal(id, '#2b323b', 0.88, 0.34);
+        return (
+          this.tryBuildPhotographicPbr(id, 'dark_metal', {
+            albedoTint: new Color3(0.45, 0.5, 0.58),
+            bumpLevel: 0.85,
+            roughness: 0.72,
+            metallic: 0.92,
+            envIntensity: 1.15,
+          }) ?? this.buildBrushedMetal(id, '#2b323b', 0.88, 0.34)
+        );
       case 'chrome_steel':
-        return this.buildBrushedMetal(id, '#cfd7e0', 0.96, 0.14);
+        return (
+          this.tryBuildPhotographicPbr(id, 'brushed_metal', {
+            albedoTint: new Color3(0.95, 0.97, 1.0),
+            bumpLevel: 0.35,
+            roughness: 0.28,
+            metallic: 0.98,
+            envIntensity: 1.4,
+          }) ?? this.buildBrushedMetal(id, '#cfd7e0', 0.96, 0.14)
+        );
+      case 'wood_panel':
+        return (
+          this.tryBuildPhotographicPbr(id, 'wood_panel', {
+            albedoTint: new Color3(0.88, 0.8, 0.72),
+            bumpLevel: 0.75,
+            roughness: 0.65,
+            metallic: 0.08,
+            envIntensity: 0.95,
+            clearCoatIntensity: 0.35,
+            clearCoatRoughness: 0.24,
+          }) ?? this.buildWoodPanelFallback()
+        );
       case 'glass_window':
         return this.buildGlass(id, false);
       case 'glass_frosted':
@@ -311,15 +453,45 @@ export class ProceduralTextureLibrary {
       case 'departure_board':
         return this.buildDepartureBoard();
       case 'sign_terminal':
-        return this.buildOverheadSign(id, 'TERMINAL 2   |   GATES 10-22', 'SECURITY CHECKPOINT  •  BAGGAGE  •  SHOPS', '#1d8ea8', '#d9483b');
+        return this.buildOverheadSign(
+          id,
+          'TERMINAL 2   |   GATES 10-22',
+          'SECURITY CHECKPOINT  •  BAGGAGE  •  SHOPS',
+          '#1d8ea8',
+          '#d9483b'
+        );
       case 'sign_security':
-        return this.buildOverheadSign(id, 'SECURITY CHECKPOINT', 'ALL PASSENGERS MUST PASS SCREENING', '#e8a825', '#d9483b');
+        return this.buildOverheadSign(
+          id,
+          'SECURITY CHECKPOINT',
+          'ALL PASSENGERS MUST PASS SCREENING',
+          '#e8a825',
+          '#d9483b'
+        );
       case 'sign_metro':
-        return this.buildOverheadSign(id, 'M  REAGAN AIRPORT METRO', 'BLUE / YELLOW LINE  —  DOWNTOWN D.C.', '#1e6fd9', '#f2c12e');
+        return this.buildOverheadSign(
+          id,
+          'M  REAGAN AIRPORT METRO',
+          'BLUE / YELLOW LINE  |  DOWNTOWN D.C.',
+          '#1e6fd9',
+          '#f2c12e'
+        );
       case 'banner_national_guard':
-        return this.buildBanner(id, 'WASHINGTON D.C. WELCOMES THE', "NATIONAL GUARD'S 276TH MP BATTALION", '#1c2b44', '#8f242c');
+        return this.buildBanner(
+          id,
+          'WASHINGTON D.C. WELCOMES THE',
+          "NATIONAL GUARD'S 276TH MP BATTALION",
+          '#1c2b44',
+          '#8f242c'
+        );
       case 'banner_aero_evac':
-        return this.buildBanner(id, 'NEED TO ESCAPE THE DISTRICT?', 'AERO-EVAC CHARTER FLIGHTS  •  DCA', '#10344d', '#1d82a8');
+        return this.buildBanner(
+          id,
+          'NEED TO ESCAPE THE DISTRICT?',
+          'AERO-EVAC CHARTER FLIGHTS  •  DCA',
+          '#10344d',
+          '#1d82a8'
+        );
       case 'caution_stripes':
         return this.buildCautionStripes();
       case 'canister_red':
@@ -329,13 +501,39 @@ export class ProceduralTextureLibrary {
       case 'ase_energy_core':
         return this.buildAseCoreMat();
       case 'metro_tile_wall':
-        return this.buildMetroTileWall();
+        return (
+          this.tryBuildPhotographicPbr(id, 'metro_tile', {
+            albedoTint: new Color3(0.82, 0.86, 0.88),
+            bumpLevel: 0.9,
+            roughness: 0.45,
+            metallic: 0.08,
+            envIntensity: 1.05,
+            clearCoatIntensity: 0.42,
+            clearCoatRoughness: 0.18,
+          }) ?? this.buildMetroTileWall()
+        );
       case 'metro_platform_floor':
-        return this.buildMetroPlatformFloor();
+        return (
+          this.tryBuildPhotographicPbr(id, 'metro_tile', {
+            albedoTint: new Color3(0.54, 0.39, 0.34),
+            bumpLevel: 1.0,
+            roughness: 0.72,
+            metallic: 0.06,
+            envIntensity: 0.85,
+          }) ?? this.buildMetroPlatformFloor()
+        );
       case 'metro_train_livery':
         return this.buildMetroTrainLivery();
       case 'airport_carpet':
-        return this.buildAirportCarpet();
+        return (
+          this.tryBuildPhotographicPbr(id, 'airport_carpet', {
+            albedoTint: new Color3(0.42, 0.52, 0.64),
+            bumpLevel: 0.9,
+            roughness: 0.96,
+            metallic: 0.02,
+            envIntensity: 0.55,
+          }) ?? this.buildAirportCarpet()
+        );
       case 'ceiling_panel':
         return this.buildCeilingPanel();
       case 'ceiling_light':
@@ -361,18 +559,25 @@ export class ProceduralTextureLibrary {
       case 'visor_crimson':
         return this.buildVisorMaterial(id, new Color3(1.0, 0.16, 0.18));
       case 'weapon_polymer':
-        return this.buildWeaponMaterial(id, '#1d2126', 0.18, 0.56);
+        return this.buildWeaponMaterial(id, '#1d2126', 0.18, 0.52);
       case 'weapon_steel':
-        return this.buildWeaponMaterial(id, '#9aa4b0', 0.92, 0.22);
+        return this.buildWeaponMaterial(id, '#9aa4b0', 0.94, 0.2);
       case 'weapon_tan':
-        return this.buildWeaponMaterial(id, '#8d7d63', 0.22, 0.48);
+        return this.buildWeaponMaterial(id, '#8d7d63', 0.22, 0.46);
       case 'weapon_wood_grip':
-        return this.buildWeaponMaterial(id, '#3a2c24', 0.1, 0.68);
+        return (
+          this.tryBuildPhotographicPbr(id, 'wood_panel', {
+            albedoTint: new Color3(0.52, 0.4, 0.32),
+            bumpLevel: 0.65,
+            roughness: 0.72,
+            metallic: 0.05,
+          }) ?? this.buildWeaponMaterial(id, '#3a2c24', 0.1, 0.68)
+        );
     }
   }
 
   // --------------------------------------------------------------------------
-  // Airport Floors & Walls
+  // Airport Floors & Walls (High-craft procedural + ClearCoat reflections)
   // --------------------------------------------------------------------------
 
   private buildAirportTerrazzo(): PBRMaterial {
@@ -380,16 +585,14 @@ export class ProceduralTextureLibrary {
     const rng = mulberry32(101);
     const { tex: albedo, ctx } = createDynamicCanvas('tex_airport_terrazzo_albedo', size, size, this.scene, 1, 1);
 
-    // Base polished cool slate terrazzo matching Reagan National Airport frames
     ctx.fillStyle = '#4a5058';
     ctx.fillRect(0, 0, size, size);
 
     const height = new Float32Array(size * size);
     const ao = new Float32Array(size * size).fill(1);
-    const rough = new Float32Array(size * size).fill(0.24);
-    const metal = new Float32Array(size * size).fill(0.08);
+    const rough = new Float32Array(size * size).fill(0.22);
+    const metal = new Float32Array(size * size).fill(0.1);
 
-    // Subtle terrazzo aggregate flecks
     const fleckColors = ['#666e77', '#353a41', '#818994', '#2a2e33', '#969da6'];
     for (let i = 0; i < 1600; i++) {
       const fx = rng() * size;
@@ -403,7 +606,6 @@ export class ProceduralTextureLibrary {
     }
     ctx.globalAlpha = 1;
 
-    // Brass/aluminum expansion grid joints (2x2 tiles per repeat)
     const step = size / 2;
     ctx.strokeStyle = '#252a30';
     ctx.lineWidth = 3;
@@ -417,20 +619,7 @@ export class ProceduralTextureLibrary {
       ctx.lineTo(size, p);
       ctx.stroke();
     }
-    ctx.strokeStyle = '#79818c';
-    ctx.lineWidth = 1;
-    for (let p = 2; p < size; p += step) {
-      ctx.beginPath();
-      ctx.moveTo(p, 0);
-      ctx.lineTo(p, size);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, p);
-      ctx.lineTo(size, p);
-      ctx.stroke();
-    }
 
-    // Build height & ORM
     for (let y = 0; y < size; y++) {
       const seamY = y % step < 3 || y % step > step - 2;
       for (let x = 0; x < size; x++) {
@@ -445,8 +634,8 @@ export class ProceduralTextureLibrary {
         } else {
           height[i] = 0.85 + grain;
           ao[i] = 0.96 + grain * 0.4;
-          rough[i] = 0.2 + Math.abs(grain) * 1.4;
-          metal[i] = 0.1;
+          rough[i] = 0.18 + Math.abs(grain) * 1.2;
+          metal[i] = 0.12;
         }
       }
     }
@@ -460,7 +649,10 @@ export class ProceduralTextureLibrary {
     mat.bumpTexture = this.track(normal);
     mat.bumpTexture.level = 0.7;
     configureOrmMaterial(mat, this.track(orm));
-    mat.environmentIntensity = 0.9;
+    mat.environmentIntensity = 1.2;
+    mat.clearCoat.isEnabled = true;
+    mat.clearCoat.intensity = 0.72;
+    mat.clearCoat.roughness = 0.14;
     return mat;
   }
 
@@ -478,18 +670,17 @@ export class ProceduralTextureLibrary {
     for (let ty = 0; ty < 4; ty++) {
       for (let tx = 0; tx < 4; tx++) {
         const light = (tx + ty) % 2 === 0;
-        ctx.fillStyle = light ? '#7e848b' : '#353a42';
+        ctx.fillStyle = light ? '#7e848b' : '#2e333a';
         ctx.fillRect(tx * tile, ty * tile, tile, tile);
       }
     }
 
-    // Subtle scuff and terrazzo speckling
-    for (let i = 0; i < 900; i++) {
+    for (let i = 0; i < 1100; i++) {
       ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.12)';
       ctx.fillRect(rng() * size, rng() * size, 2 + rng() * 3, 2 + rng() * 3);
     }
 
-    ctx.strokeStyle = '#1f2328';
+    ctx.strokeStyle = '#1b1f24';
     ctx.lineWidth = 2;
     for (let p = 0; p <= size; p += tile) {
       ctx.beginPath();
@@ -508,8 +699,8 @@ export class ProceduralTextureLibrary {
         const seam = x % tile < 2 || y % tile < 2;
         height[i] = seam ? 0.2 : 0.85 + (rng() - 0.5) * 0.04;
         ao[i] = seam ? 0.6 : 0.96;
-        rough[i] = seam ? 0.8 : 0.22;
-        metal[i] = 0.08;
+        rough[i] = seam ? 0.78 : 0.16;
+        metal[i] = 0.1;
       }
     }
 
@@ -519,9 +710,37 @@ export class ProceduralTextureLibrary {
 
     const mat = new PBRMaterial('airport_checker_tile', this.scene);
     mat.albedoTexture = this.track(albedo);
-    mat.bumpTexture = this.track(normal);
-    mat.bumpTexture.level = 0.65;
+    // Blend photographic terrazzo normal detail if available
+    const photoNrm = this.assets.getTexture<Texture>('pbr:airport_terrazzo:normal');
+    mat.bumpTexture = photoNrm ? cloneTextureForTiling(photoNrm, 2, 2) : this.track(normal);
+    mat.bumpTexture.level = 0.55;
     configureOrmMaterial(mat, this.track(orm));
+    mat.environmentIntensity = 1.25;
+    mat.clearCoat.isEnabled = true;
+    mat.clearCoat.intensity = 0.8;
+    mat.clearCoat.roughness = 0.12;
+    return mat;
+  }
+
+  private buildWoodPanelFallback(): PBRMaterial {
+    const size = 256;
+    const rng = mulberry32(777);
+    const { tex: albedo, ctx } = createDynamicCanvas('tex_wood_panel_fallback', size, size, this.scene);
+    ctx.fillStyle = '#5a3d2b';
+    ctx.fillRect(0, 0, size, size);
+    for (let y = 0; y < size; y += 2) {
+      const shade = Math.floor((rng() - 0.5) * 26);
+      ctx.fillStyle = `rgb(${88 + shade}, ${60 + Math.floor(shade * 0.7)}, ${42 + Math.floor(shade * 0.5)})`;
+      ctx.fillRect(0, y, size, 2);
+    }
+    albedo.update(true);
+    const mat = new PBRMaterial('wood_panel', this.scene);
+    mat.albedoTexture = this.track(albedo);
+    mat.metallic = 0.06;
+    mat.roughness = 0.45;
+    mat.clearCoat.isEnabled = true;
+    mat.clearCoat.intensity = 0.35;
+    mat.clearCoat.roughness = 0.25;
     return mat;
   }
 
@@ -533,7 +752,6 @@ export class ProceduralTextureLibrary {
     ctx.fillStyle = dark ? '#343b42' : '#6c7379';
     ctx.fillRect(0, 0, size, size);
 
-    // Architectural cast-concrete panel seams & subtle water/grime streaks
     const height = new Float32Array(size * size);
     const ao = new Float32Array(size * size);
     const rough = new Float32Array(size * size);
@@ -548,7 +766,6 @@ export class ProceduralTextureLibrary {
       ctx.fillRect(px, py, r, r);
     }
 
-    // Panel grid + tie-rod holes
     const pw = 128;
     const ph = 64;
     ctx.strokeStyle = dark ? '#1f2429' : '#4a5057';
@@ -564,15 +781,6 @@ export class ProceduralTextureLibrary {
       ctx.moveTo(x, 0);
       ctx.lineTo(x, size);
       ctx.stroke();
-    }
-    ctx.fillStyle = dark ? '#1b1f23' : '#3d4349';
-    for (let y = 16; y < size; y += ph) {
-      for (let x = 18; x < size; x += pw) {
-        ctx.beginPath();
-        ctx.arc(x, y, 2.5, 0, Math.PI * 2);
-        ctx.arc(x + pw - 36, y, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
     }
 
     for (let y = 0; y < size; y++) {
@@ -617,7 +825,6 @@ export class ProceduralTextureLibrary {
     const rough = new Float32Array(size * size);
     const metal = new Float32Array(size * size);
 
-    // Anisotropic brushed grain lines
     for (let y = 0; y < size; y++) {
       const streak = (rng() - 0.5) * 24;
       ctx.fillStyle = streak > 0
@@ -629,20 +836,10 @@ export class ProceduralTextureLibrary {
         const i = y * size + x;
         const fine = (rng() - 0.5) * 0.05;
         const seam = x < 2 || y % 128 < 2;
-        height[i] = seam ? 0.25 : 0.7 + (streak / 200) + fine;
+        height[i] = seam ? 0.25 : 0.7 + streak / 200 + fine;
         ao[i] = seam ? 0.65 : 0.96;
-        rough[i] = Math.max(0.08, Math.min(0.85, roughVal + (streak / 260) + (seam ? 0.25 : 0)));
+        rough[i] = Math.max(0.08, Math.min(0.85, roughVal + streak / 260 + (seam ? 0.25 : 0)));
         metal[i] = seam ? metallicVal * 0.6 : metallicVal;
-      }
-    }
-
-    // Panel rivets
-    ctx.fillStyle = 'rgba(0,0,0,0.32)';
-    for (let y = 12; y < size; y += 128) {
-      for (let x = 14; x < size; x += 64) {
-        ctx.beginPath();
-        ctx.arc(x, y, 2, 0, Math.PI * 2);
-        ctx.fill();
       }
     }
 
@@ -675,12 +872,10 @@ export class ProceduralTextureLibrary {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle mullion border
     ctx.strokeStyle = '#222a33';
     ctx.lineWidth = 6;
     ctx.strokeRect(3, 3, size - 6, size - 6);
 
-    // Diagonal specular reflection glint
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 18;
     ctx.beginPath();
@@ -692,17 +887,20 @@ export class ProceduralTextureLibrary {
 
     const mat = new PBRMaterial(id, this.scene);
     mat.albedoTexture = this.track(albedo);
-    mat.metallic = 0.15;
-    mat.roughness = frosted ? 0.34 : 0.08;
-    mat.alpha = frosted ? 0.62 : 0.36;
+    mat.metallic = 0.25;
+    mat.roughness = frosted ? 0.3 : 0.05;
+    mat.alpha = frosted ? 0.58 : 0.3;
     mat.transparencyMode = Material.MATERIAL_ALPHABLEND;
     mat.backFaceCulling = false;
-    mat.emissiveColor = new Color3(0.05, 0.11, 0.16);
+    mat.environmentIntensity = 1.4;
+    mat.clearCoat.isEnabled = true;
+    mat.clearCoat.intensity = 0.9;
+    mat.clearCoat.roughness = 0.06;
     return mat;
   }
 
   // --------------------------------------------------------------------------
-  // Backlit Airport Departure Boards, Signs & Banners
+  // Backlit Airport Departure Boards, Signs & Banners (Zero Em-Dashes!)
   // --------------------------------------------------------------------------
 
   private buildDepartureBoard(): PBRMaterial {
@@ -710,17 +908,15 @@ export class ProceduralTextureLibrary {
     const h = 256;
     const { tex, ctx } = createDynamicCanvas('tex_departure_board', w, h, this.scene);
 
-    ctx.fillStyle = '#080c12';
+    ctx.fillStyle = '#070b11';
     ctx.fillRect(0, 0, w, h);
 
-    // Header bar
     ctx.fillStyle = '#113a66';
     ctx.fillRect(0, 0, w, 34);
     ctx.fillStyle = '#f5c438';
     ctx.font = 'bold 18px monospace';
-    ctx.fillText('DCA  REAGAN NATIONAL  —  DEPARTURES', 14, 23);
+    ctx.fillText('DCA  REAGAN NATIONAL  |  DEPARTURES', 14, 23);
 
-    // Column titles
     ctx.fillStyle = '#7bb8e0';
     ctx.font = 'bold 12px monospace';
     ctx.fillText('FLIGHT   DESTINATION        GATE   TIME    STATUS', 14, 52);
@@ -756,7 +952,6 @@ export class ProceduralTextureLibrary {
       ctx.fillText(r[4], 362, y);
     });
 
-    // Outer metallic frame
     ctx.strokeStyle = '#3c4652';
     ctx.lineWidth = 6;
     ctx.strokeRect(3, 3, w - 6, h - 6);
@@ -767,9 +962,12 @@ export class ProceduralTextureLibrary {
     mat.albedoTexture = this.track(tex);
     mat.emissiveTexture = tex;
     mat.emissiveColor = new Color3(0.95, 0.97, 1.0);
-    mat.emissiveIntensity = 1.25;
-    mat.metallic = 0.1;
-    mat.roughness = 0.2;
+    mat.emissiveIntensity = 1.15;
+    mat.metallic = 0.12;
+    mat.roughness = 0.14;
+    mat.clearCoat.isEnabled = true;
+    mat.clearCoat.intensity = 0.65;
+    mat.clearCoat.roughness = 0.08;
     return mat;
   }
 
@@ -784,24 +982,21 @@ export class ProceduralTextureLibrary {
     const h = 128;
     const { tex, ctx } = createDynamicCanvas(`tex_${id}`, w, h, this.scene);
 
-    ctx.fillStyle = '#1b1d22';
+    ctx.fillStyle = '#181b21';
     ctx.fillRect(0, 0, w, h);
 
-    // Top accent bar
     ctx.fillStyle = accentA;
     ctx.fillRect(0, 0, w * 0.65, 10);
     ctx.fillStyle = accentB;
     ctx.fillRect(w * 0.65, 0, w * 0.35, 10);
 
-    // Left icon badge
     ctx.fillStyle = accentA;
     ctx.fillRect(18, 28, 56, 72);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 40px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(id === 'sign_metro' ? 'M' : '→', 46, 78);
+    ctx.fillText(id === 'sign_metro' ? 'M' : '>', 46, 78);
 
-    // Sign text
     ctx.textAlign = 'left';
     ctx.fillStyle = '#f2f6fa';
     ctx.font = 'bold 26px sans-serif';
@@ -822,8 +1017,11 @@ export class ProceduralTextureLibrary {
     mat.emissiveTexture = tex;
     mat.emissiveColor = new Color3(0.85, 0.9, 0.95);
     mat.emissiveIntensity = 0.85;
-    mat.metallic = 0.25;
-    mat.roughness = 0.32;
+    mat.metallic = 0.22;
+    mat.roughness = 0.24;
+    mat.clearCoat.isEnabled = true;
+    mat.clearCoat.intensity = 0.5;
+    mat.clearCoat.roughness = 0.12;
     return mat;
   }
 
@@ -864,7 +1062,7 @@ export class ProceduralTextureLibrary {
     mat.albedoTexture = this.track(tex);
     mat.emissiveTexture = tex;
     mat.emissiveColor = new Color3(0.55, 0.6, 0.65);
-    mat.emissiveIntensity = 0.4;
+    mat.emissiveIntensity = 0.38;
     mat.metallic = 0.05;
     mat.roughness = 0.72;
     mat.backFaceCulling = false;
@@ -894,7 +1092,6 @@ export class ProceduralTextureLibrary {
       ctx.fill();
     }
 
-    // Grime wear
     const rng = mulberry32(311);
     for (let i = 0; i < 600; i++) {
       ctx.fillStyle = `rgba(30,28,24,${(rng() * 0.22).toFixed(2)})`;
@@ -906,7 +1103,7 @@ export class ProceduralTextureLibrary {
     const mat = new PBRMaterial('caution_stripes', this.scene);
     mat.albedoTexture = this.track(albedo);
     mat.metallic = 0.2;
-    mat.roughness = 0.58;
+    mat.roughness = 0.56;
     return mat;
   }
 
@@ -915,7 +1112,6 @@ export class ProceduralTextureLibrary {
     const { tex: albedo, ctx } = createDynamicCanvas('tex_canister_red_albedo', size, size, this.scene);
     const { tex: emissive, ctx: ectx } = createDynamicCanvas('tex_canister_red_emissive', size, size, this.scene);
 
-    // Crimson industrial painted tank
     const grad = ctx.createLinearGradient(0, 0, 0, size);
     grad.addColorStop(0, '#961717');
     grad.addColorStop(0.5, '#c91f1f');
@@ -923,7 +1119,6 @@ export class ProceduralTextureLibrary {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    // Hazard stripe band around middle
     ctx.fillStyle = '#f0be24';
     ctx.fillRect(0, 96, size, 64);
     ctx.fillStyle = '#151515';
@@ -945,7 +1140,6 @@ export class ProceduralTextureLibrary {
       ctx.fill();
     }
 
-    // Stencil text
     ctx.fillStyle = '#151515';
     ctx.font = 'bold 20px sans-serif';
     ctx.textAlign = 'center';
@@ -953,10 +1147,9 @@ export class ProceduralTextureLibrary {
 
     ctx.fillStyle = '#f8f0dc';
     ctx.font = 'bold 14px monospace';
-    ctx.fillText('DANGER • PRESSURIZED', size / 2, 68);
+    ctx.fillText('DANGER | PRESSURIZED', size / 2, 68);
     ctx.fillText('FUEL CELL  //  DCA-09', size / 2, 198);
 
-    // Glowing warning LED band in emissive map
     ectx.fillStyle = '#000000';
     ectx.fillRect(0, 0, size, size);
     ectx.fillStyle = '#ff5a1f';
@@ -967,16 +1160,16 @@ export class ProceduralTextureLibrary {
 
     const height = new Float32Array(size * size);
     const ao = new Float32Array(size * size).fill(0.95);
-    const rough = new Float32Array(size * size).fill(0.32);
-    const metal = new Float32Array(size * size).fill(0.62);
+    const rough = new Float32Array(size * size).fill(0.3);
+    const metal = new Float32Array(size * size).fill(0.66);
     for (let y = 0; y < size; y++) {
       const rib = (y >= 46 && y <= 54) || (y >= 204 && y <= 212);
       for (let x = 0; x < size; x++) {
         const i = y * size + x;
         height[i] = rib ? 0.95 : 0.5;
         if (rib) {
-          rough[i] = 0.24;
-          metal[i] = 0.8;
+          rough[i] = 0.22;
+          metal[i] = 0.85;
         }
       }
     }
@@ -1004,7 +1197,6 @@ export class ProceduralTextureLibrary {
     const cx = size / 2;
     const cy = size / 2;
 
-    // Outer concentric alien Conduit rings
     const glowGrad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 118);
     glowGrad.addColorStop(0, 'rgba(130, 245, 255, 0.95)');
     glowGrad.addColorStop(0.35, 'rgba(35, 190, 255, 0.55)');
@@ -1027,7 +1219,6 @@ export class ProceduralTextureLibrary {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Geometric "All-Seeing Eye" triad glyph
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 3.5;
     ctx.beginPath();
@@ -1041,13 +1232,11 @@ export class ProceduralTextureLibrary {
     ctx.closePath();
     ctx.stroke();
 
-    // Inner eye iris
     ctx.fillStyle = '#a8fbff';
     ctx.beginPath();
     ctx.arc(cx, cy, 16, 0, Math.PI * 2);
     ctx.fill();
 
-    // Radial tick runes
     ctx.strokeStyle = '#53e5ff';
     ctx.lineWidth = 2.5;
     for (let i = 0; i < 12; i++) {
@@ -1077,7 +1266,7 @@ export class ProceduralTextureLibrary {
     const mat = new PBRMaterial('ase_energy_core', this.scene);
     mat.albedoColor = new Color3(0.35, 0.92, 1.0);
     mat.emissiveColor = new Color3(0.28, 0.88, 1.0);
-    mat.emissiveIntensity = 2.4;
+    mat.emissiveIntensity = 2.2;
     mat.metallic = 0.2;
     mat.roughness = 0.12;
     return mat;
@@ -1102,7 +1291,6 @@ export class ProceduralTextureLibrary {
     const rough = new Float32Array(size * size);
     const metal = new Float32Array(size * size);
 
-    // Classic D.C. subway glazed ceramic subway tiles + blue accent stripe
     for (let row = 0; row < size / tileH; row++) {
       const offset = (row % 2) * (tileW / 2);
       const isAccentRow = row === 3;
@@ -1119,7 +1307,6 @@ export class ProceduralTextureLibrary {
       }
     }
 
-    // Damp grime near bottom
     const grime = ctx.createLinearGradient(0, size * 0.65, 0, size);
     grime.addColorStop(0, 'rgba(20,24,22,0)');
     grime.addColorStop(1, 'rgba(20,24,22,0.45)');
@@ -1165,7 +1352,6 @@ export class ProceduralTextureLibrary {
     const rng = mulberry32(419);
     const { tex: albedo, ctx } = createDynamicCanvas('tex_metro_platform_albedo', size, size, this.scene);
 
-    // Warm D.C. Metro hexagonal/square quarry red-brown pavers with yellow safety bumps along one edge
     ctx.fillStyle = '#5a433d';
     ctx.fillRect(0, 0, size, size);
 
@@ -1210,8 +1396,6 @@ export class ProceduralTextureLibrary {
     const h = 256;
     const { tex: albedo, ctx } = createDynamicCanvas('tex_metro_train_livery', w, h, this.scene);
 
-    // Matching frame 13_02m56s_m1_metro_train_platform.png:
-    // Brushed aluminum body, deep burgundy/crimson upper window stripe, bold "M METRO" emblem
     const silverGrad = ctx.createLinearGradient(0, 0, 0, h);
     silverGrad.addColorStop(0, '#c8ccd0');
     silverGrad.addColorStop(0.5, '#adb3b9');
@@ -1219,15 +1403,12 @@ export class ProceduralTextureLibrary {
     ctx.fillStyle = silverGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // Upper burgundy stripe
     ctx.fillStyle = '#5e141c';
     ctx.fillRect(0, 18, w, 108);
 
-    // Subtle pinstripe accent
     ctx.fillStyle = '#d9d5cc';
     ctx.fillRect(0, 126, w, 5);
 
-    // Lower ribbed siding lines
     ctx.strokeStyle = 'rgba(40,45,50,0.28)';
     ctx.lineWidth = 2;
     for (let y = 148; y < h - 12; y += 12) {
@@ -1237,7 +1418,6 @@ export class ProceduralTextureLibrary {
       ctx.stroke();
     }
 
-    // Iconic D.C. "M METRO" badge on burgundy band
     ctx.fillStyle = '#e8ecf0';
     ctx.font = 'bold 54px sans-serif';
     ctx.textAlign = 'center';
@@ -1245,7 +1425,6 @@ export class ProceduralTextureLibrary {
     ctx.font = 'bold 18px sans-serif';
     ctx.fillText('METRO', w * 0.72, 108);
 
-    // Fleet number
     ctx.fillStyle = '#252a30';
     ctx.font = 'bold 16px monospace';
     ctx.textAlign = 'left';
@@ -1255,8 +1434,12 @@ export class ProceduralTextureLibrary {
 
     const mat = new PBRMaterial('metro_train_livery', this.scene);
     mat.albedoTexture = this.track(albedo);
-    mat.metallic = 0.72;
-    mat.roughness = 0.28;
+    mat.metallic = 0.78;
+    mat.roughness = 0.24;
+    mat.environmentIntensity = 1.25;
+    mat.clearCoat.isEnabled = true;
+    mat.clearCoat.intensity = 0.45;
+    mat.clearCoat.roughness = 0.16;
     return mat;
   }
 
@@ -1272,7 +1455,6 @@ export class ProceduralTextureLibrary {
     ctx.fillStyle = '#233142';
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle geometric gate-lounge pattern
     ctx.strokeStyle = '#2f4359';
     ctx.lineWidth = 2;
     for (let y = 0; y < size; y += 32) {
@@ -1325,7 +1507,7 @@ export class ProceduralTextureLibrary {
     const mat = new PBRMaterial('ceiling_light', this.scene);
     mat.albedoColor = new Color3(0.92, 0.96, 1.0);
     mat.emissiveColor = new Color3(0.82, 0.92, 1.0);
-    mat.emissiveIntensity = 1.9;
+    mat.emissiveIntensity = 1.85;
     mat.metallic = 0.05;
     mat.roughness = 0.18;
     return mat;
@@ -1350,7 +1532,7 @@ export class ProceduralTextureLibrary {
     const mat = new PBRMaterial('bench_leather', this.scene);
     mat.albedoTexture = this.track(albedo);
     mat.metallic = 0.08;
-    mat.roughness = 0.42;
+    mat.roughness = 0.38;
     return mat;
   }
 
@@ -1386,7 +1568,7 @@ export class ProceduralTextureLibrary {
     const mat = new PBRMaterial('ammo_crate_glow', this.scene);
     mat.albedoColor = new Color3(1.0, 0.85, 0.25);
     mat.emissiveColor = new Color3(1.0, 0.78, 0.16);
-    mat.emissiveIntensity = 2.1;
+    mat.emissiveIntensity = 1.9;
     mat.metallic = 0.2;
     mat.roughness = 0.2;
     return mat;
@@ -1403,7 +1585,6 @@ export class ProceduralTextureLibrary {
     ctx.lineWidth = 10;
     ctx.strokeRect(8, 8, size - 16, size - 16);
 
-    // Bright green/cyan medical cross
     ctx.fillStyle = '#12d66a';
     ctx.fillRect(size / 2 - 22, 48, 44, size - 96);
     ctx.fillRect(48, size / 2 - 22, size - 96, 44);
@@ -1440,7 +1621,6 @@ export class ProceduralTextureLibrary {
     ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, size, size);
 
-    // Hex-weave composite armor plates
     ctx.strokeStyle = trimHex;
     ctx.lineWidth = 3;
     for (let y = 0; y < size; y += 32) {
@@ -1510,6 +1690,7 @@ export class ProceduralTextureLibrary {
     mat.albedoColor = Color3.FromHexString(hex);
     mat.metallic = metallic;
     mat.roughness = roughness;
+    mat.environmentIntensity = 1.15;
     return mat;
   }
 

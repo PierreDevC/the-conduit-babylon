@@ -49,6 +49,7 @@ export class RappelCommandoAI extends TrustAgentAI {
     this.position.y = this.startY;
     this.rootNode.position.copyFrom(this.position);
     this.enterState('rappelling');
+    this.model.updateAnimation(0.016, 'rappel', 0);
     this.createRappelRope();
   }
 
@@ -103,6 +104,8 @@ export class RappelCommandoAI extends TrustAgentAI {
 
     if (this.position.y <= this.landingY) {
       this.position.y = this.landingY;
+      this.snapToGround(ctx);
+      this.groundedInitial = true;
       this.detachedRope = true;
       this.ropeFadeTimer = 1.6;
 

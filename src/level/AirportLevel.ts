@@ -61,6 +61,7 @@ export function buildAirportLevel(
   const doors: DoorDef[] = [];
   const explosiveBarrels: ExplosiveBarrelDef[] = [];
   const shadowCasters: AbstractMesh[] = [];
+  const reflectiveTargets: AbstractMesh[] = [];
   const disposables: Array<() => void> = [];
 
   const ctx: LevelBuildContext = {
@@ -72,6 +73,7 @@ export function buildAirportLevel(
     doors,
     explosiveBarrels,
     shadowCasters,
+    reflectiveTargets,
     disposables,
   };
 
@@ -190,7 +192,7 @@ export function buildAirportLevel(
 
   return {
     id: 'mission_02_contagion',
-    name: 'Contagion — Reagan National Airport',
+    name: 'Contagion | Reagan National Airport',
     rootNode,
     playerSpawn: meta.playerSpawn,
     checkpoints: meta.checkpoints,

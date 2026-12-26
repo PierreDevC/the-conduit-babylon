@@ -35,6 +35,7 @@ export class BalconySniperAI extends EnemyBase {
   ) {
     super(id, spawn, ENEMY_CONFIGS.balcony_sniper, scene, assets, hpMultiplier);
     this.perchPosition = toVector3(spawn.position);
+    this.model.setLaserSight(false);
     this.createLaserBeam();
   }
 
@@ -61,7 +62,13 @@ export class BalconySniperAI extends EnemyBase {
     this.laserBeam = beam;
   }
 
-  private updateLaserVisual(start: Vector3, end: Vector3, pulsePhase: number, ctx: EnemyUpdateContext): void {
+  private updateLaserVisual(
+    dt: number,
+    start: Vector3,
+    end: Vector3,
+    pulsePhase: number,
+    ctx: EnemyUpdateContext
+  ): void {
     if (!this.laserBeam) return;
     const diff = end.subtract(start);
     const len = diff.length();
@@ -85,7 +92,7 @@ export class BalconySniperAI extends EnemyBase {
       this.laserMat.alpha = 0.55 + pulsePhase * 0.4;
     }
 
-    this.laserVfxEmitTimer -= 0.016;
+    this.laserVfxEmitTimer -= dt;
     if (this.laserVfxEmitTimer <= 0) {
       this.laserVfxEmitTimer = 0.18;
       ctx.eventBus.emit('vfx:spawn', {
@@ -193,7 +200,7 @@ export class BalconySniperAI extends EnemyBase {
     laserEnd.y += sweepOffset;
 
     const pulse = progress > 0.7 ? Math.abs(Math.sin(this.laserTelegraphTimer * 28)) : 0;
-    this.updateLaserVisual(muzzle, laserEnd, pulse, ctx);
+    this.updateLaserVisual(dt, muzzle, laserEnd, pulse, ctx);
 
     if (this.laserTelegraphTimer >= ENEMY_AI_TUNING.sniperLaserTelegraphSec) {
       if (ctx.requestShooterToken(this.id)) {

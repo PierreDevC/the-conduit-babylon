@@ -48,7 +48,7 @@ export interface MeshMetadata {
 }
 
 // ============================================================================
-// Game State & Settings
+// Game State & PC + Gamepad Settings
 // ============================================================================
 
 export type GamePhase =
@@ -60,42 +60,40 @@ export type GamePhase =
   | 'victory'
   | 'gameover';
 
-export type AimMode = 'pc' | 'wii-deadzone';
-
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export interface SettingsConfig {
-  aimMode: AimMode;
   mouseSensitivity: number;
-  fov: number;
-  deadzoneWidth: number;
-  deadzoneHeight: number;
-  wiiTurnSpeed: number;
+  adsSensitivityMultiplier: number;
+  gamepadSensitivity: number;
+  gamepadDeadzone: number;
   invertY: boolean;
-  healthRegen: boolean;
+  fov: number;
   graphicsQuality: GraphicsQuality;
   bloomEnabled: boolean;
+  ssaoEnabled: boolean;
+  healthRegen: boolean;
+  subtitlesEnabled: boolean;
   masterVolume: number;
   sfxVolume: number;
   musicVolume: number;
-  subtitlesEnabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: SettingsConfig = {
-  aimMode: 'pc',
   mouseSensitivity: 1.0,
-  fov: 75,
-  deadzoneWidth: 0.34,
-  deadzoneHeight: 0.28,
-  wiiTurnSpeed: 2.6,
+  adsSensitivityMultiplier: 0.55,
+  gamepadSensitivity: 1.0,
+  gamepadDeadzone: 0.14,
   invertY: false,
-  healthRegen: false,
+  fov: 75,
   graphicsQuality: 'high',
   bloomEnabled: true,
+  ssaoEnabled: true,
+  healthRegen: false,
+  subtitlesEnabled: true,
   masterVolume: 0.8,
   sfxVolume: 0.85,
   musicVolume: 0.55,
-  subtitlesEnabled: true,
 };
 
 export interface MissionStats {
@@ -138,9 +136,9 @@ export interface GameState {
 
 export function createInitialGameState(): GameState {
   return {
-    phase: 'menu',
+    phase: 'loading',
     missionId: 'mission_02_contagion',
-    missionName: 'Contagion — Reagan National Airport',
+    missionName: 'Contagion | Reagan National Airport',
     currentZoneId: 'briefing_room',
     checkpointId: 'start',
     aseActive: false,
@@ -202,7 +200,13 @@ export interface WeaponStateSnapshot {
   isReloading: boolean;
   reloadProgress: number;
   isAds: boolean;
+  adsProgress: number;
+  sprintProgress?: number;
   crosshairSpread: number;
+  secondaryWeaponId?: WeaponId | null;
+  secondaryWeaponName?: string | null;
+  secondaryAmmoInMag?: number;
+  secondaryAmmoReserve?: number;
 }
 
 // ============================================================================
@@ -465,14 +469,16 @@ export interface HudSnapshot {
   isReloading: boolean;
   reloadProgress: number;
   isAds: boolean;
+  adsProgress: number;
+  sprintProgress: number;
+  secondaryWeaponId?: WeaponId | null;
+  secondaryWeaponName?: string | null;
+  secondaryAmmoInMag?: number;
+  secondaryAmmoReserve?: number;
   grenades: number;
   maxGrenades: number;
   crosshairSpread: number;
-  reticleX: number;
-  reticleY: number;
-  aimMode: AimMode;
-  deadzoneWidth: number;
-  deadzoneHeight: number;
+  gamepadConnected: boolean;
   playerPosition: Vec3;
   playerYaw: number;
   radarBlips: RadarBlip[];
@@ -498,7 +504,13 @@ export type AudioEventId =
   | 'fire_enemy'
   | 'dry_fire'
   | 'reload_start'
+  | 'reload_mag_out'
+  | 'reload_mag_in'
+  | 'reload_bolt_rack'
   | 'reload_complete'
+  | 'shell_casing'
+  | 'ads_in'
+  | 'ads_out'
   | 'weapon_switch'
   | 'melee_swing'
   | 'melee_hit'
@@ -554,6 +566,8 @@ export type MusicMood =
 export type VfxEventType =
   | 'muzzle_flash'
   | 'tracer'
+  | 'shell_eject'
+  | 'gunsmoke'
   | 'impact'
   | 'blood'
   | 'explosion'
@@ -569,12 +583,65 @@ export interface VfxEvent {
   type: VfxEventType;
   position: Vec3;
   endPosition?: Vec3;
+  direction?: Vec3;
   normal?: Vec3;
   color?: string;
   radius?: number;
   intensity?: number;
   surface?: SurfaceType;
   durationSec?: number;
+}
+
+// ============================================================================
+// External Asset Manifest Metadata (GLB Models, Photographic PBR, IBL Env)
+// ============================================================================
+
+export interface ModelManifestEntry {
+  key?: string;
+  path: string;
+  category?: 'character' | 'weapon' | 'prop' | string;
+  license?: string;
+  source?: string;
+  bytes?: number;
+  scale?: number;
+  groundOffsetY?: number;
+  forwardYawRad?: number;
+  boundingBox?: { width: number; height: number; depth: number };
+  animations?: string[];
+}
+
+export interface PbrTextureSetEntry {
+  key?: string;
+  albedo?: string;
+  diffuse?: string;
+  normal?: string;
+  roughness?: string;
+  metallic?: string;
+  ao?: string;
+  arm?: string;
+  tileSizeMeters?: number;
+  license?: string;
+  source?: string;
+}
+
+export interface EnvironmentManifestEntry {
+  path: string;
+  format?: 'env' | 'hdr' | string;
+  intensity?: number;
+  license?: string;
+  source?: string;
+}
+
+export interface AssetManifest {
+  version?: string | number;
+  environment?: EnvironmentManifestEntry | EnvironmentManifestEntry[];
+  env?: EnvironmentManifestEntry | Record<string, EnvironmentManifestEntry>;
+  pbr?: Record<string, PbrTextureSetEntry>;
+  textures?: Record<string, PbrTextureSetEntry>;
+  models?: Record<string, ModelManifestEntry>;
+  characters?: Record<string, ModelManifestEntry>;
+  weapons?: Record<string, ModelManifestEntry>;
+  props?: Record<string, ModelManifestEntry>;
 }
 
 // ============================================================================
@@ -593,11 +660,12 @@ export interface IPlayerSubsystem extends IGameSubsystem {
   getHealth(): number;
   getMaxHealth(): number;
   teleport(position: Vec3, rotationY: number): void;
-  getReticleNormalized(): { x: number; y: number };
   setEnabled(enabled: boolean): void;
   applyDamage?(amount: number, sourcePosition?: Vec3): void;
   takeDamage?(amount: number, sourcePosition?: Vec3): void;
   applyScreenShake?(intensity: number, durationSec: number): void;
+  isGamepadConnected?(): boolean;
+  getSprintProgress?(): number;
 }
 
 export interface IWeaponSubsystem extends IGameSubsystem {
@@ -628,6 +696,7 @@ export interface IVfxSubsystem extends IGameSubsystem {
 export interface IUISubsystem extends IGameSubsystem {
   setGameState?(state: GameState): void;
   updateHud?(snapshot: HudSnapshot): void;
+  setLoadingProgress?(progress: number, label?: string): void;
 }
 
 export interface IAudioSubsystem extends IGameSubsystem {

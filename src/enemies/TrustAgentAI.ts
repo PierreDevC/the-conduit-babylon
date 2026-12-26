@@ -122,7 +122,7 @@ export class TrustAgentAI extends EnemyBase {
       return;
     }
 
-    // No cover node claimed yet — periodically look for one
+    // No cover node claimed yet, periodically look for one
     if (this.advanceRepathTimer >= 1.2) {
       this.advanceRepathTimer = 0;
       const preferFlank =
@@ -197,7 +197,7 @@ export class TrustAgentAI extends EnemyBase {
           this.stateTimer = this.coverHoldDuration * 0.5;
         }
       } else {
-        // Cannot see player from this cover — advance to better angle
+        // Cannot see player from this cover, advance to better angle
         this.releaseCover();
         this.enterState('advance');
       }

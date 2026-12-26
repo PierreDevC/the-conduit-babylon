@@ -251,6 +251,7 @@ export abstract class EnemyBase {
   protected hasFiredFirstShot = false;
   protected isCrouched = false;
   protected currentMoveSpeed = 0;
+  protected groundedInitial = false;
   protected spawnGraceTimer = 0;
   protected deathTimer = 0;
   protected lastKnownPlayerPos: Vector3 | null = null;
@@ -300,6 +301,8 @@ export abstract class EnemyBase {
     this.rootNode.rotation.y = this.rotationY;
 
     this.hitboxMeshes.push(...this.model.hitboxMeshes);
+    // Initialize skeletal pose immediately so enemies never flash a T-pose on frame 0
+    this.model.updateAnimation(0.016, 'idle', 0);
   }
 
   // --------------------------------------------------------------------------
@@ -311,6 +314,12 @@ export abstract class EnemyBase {
   }
 
   public getEyePosition(): Vector3 {
+    const headPos = this.model.getHeadWorldPosition();
+    const minY = this.position.y + 0.85;
+    const maxY = this.position.y + 1.95;
+    if (Number.isFinite(headPos.y) && headPos.y >= minY && headPos.y <= maxY) {
+      return headPos;
+    }
     const h = this.isCrouched
       ? ENEMY_AI_TUNING.enemyCrouchEyeHeight
       : ENEMY_AI_TUNING.enemyEyeHeight;
@@ -372,11 +381,16 @@ export abstract class EnemyBase {
     });
 
     if (killed) {
-      this.die(payload.isHeadshot, ctx);
+      const knockDir = this.position.subtract(toVector3(payload.hitPoint));
+      knockDir.y = 0;
+      if (knockDir.lengthSquared() > 0.0001) {
+        knockDir.normalize();
+      }
+      this.die(payload.isHeadshot, ctx, knockDir);
       return;
     }
 
-    this.hitFlinchTimer = 0.16;
+    this.hitFlinchTimer = 0.14;
     this.model.triggerHitFlash();
     this.alert(ctx.playerPosition, ctx);
 
@@ -404,20 +418,22 @@ export abstract class EnemyBase {
     if (dist <= ENEMY_AI_TUNING.hearingExplosionRadiusMeters) {
       this.alert(ctx.playerPosition, ctx);
     }
-    // Brief flinch/re-evaluate cover if close to blast (zero extra damage — Ballistics/Grenade emits combat:damage_enemy)
+    // Brief flinch/re-evaluate cover if close to blast (zero extra damage: Ballistics/Grenade emits combat:damage_enemy)
     if (dist <= radius * 1.15 && this.state !== 'rappelling' && this.staggerCooldown <= 0) {
       this.hitFlinchTimer = 0.25;
     }
   }
 
-  protected die(isHeadshot: boolean, ctx: EnemyUpdateContext): void {
+  protected die(isHeadshot: boolean, ctx: EnemyUpdateContext, knockbackDir?: Vector3): void {
     this.state = 'dead';
     this.deathTimer = 0;
     this.burstShotsRemaining = 0;
     this.releaseCover();
     ctx.releaseShooterToken(this.id);
     this.onDeathCleanup();
-    this.model.triggerDeath();
+    this.snapToGround(ctx);
+    this.rootNode.position.copyFrom(this.position);
+    this.model.triggerDeath(knockbackDir);
 
     for (const mesh of this.hitboxMeshes) {
       mesh.isPickable = false;
@@ -518,6 +534,12 @@ export abstract class EnemyBase {
       return;
     }
 
+    // One-shot initial ground snap for non-rappelling spawns so boots sit cleanly on the floor
+    if (!this.groundedInitial && this.state !== 'rappelling') {
+      this.groundedInitial = true;
+      this.snapToGround(ctx);
+    }
+
     this.currentMoveSpeed = 0;
 
     switch (this.state) {
@@ -596,33 +618,49 @@ export abstract class EnemyBase {
     this.rootNode.rotation.y = this.rotationY;
 
     let pose: CharacterPose = 'idle';
-    switch (this.state) {
-      case 'rappelling':
-        pose = 'rappel';
-        break;
-      case 'stagger':
-        pose = 'stagger';
-        break;
-      case 'take_cover':
-        pose = 'crouch';
-        break;
-      case 'peek_shoot':
-      case 'alert':
-        pose = 'aim';
-        break;
-      case 'advance':
-      case 'flank':
-        pose = this.currentMoveSpeed > 0.2 ? 'run' : 'aim';
-        break;
-      case 'idle':
-        pose = this.currentMoveSpeed > 0.2 ? 'walk' : 'idle';
-        break;
-      case 'dead':
-        pose = 'dead';
-        break;
+    if (this.hitFlinchTimer > 0 && this.state !== 'rappelling' && this.state !== 'dead') {
+      pose = 'stagger';
+    } else {
+      switch (this.state) {
+        case 'rappelling':
+          pose = 'rappel';
+          break;
+        case 'stagger':
+          pose = 'stagger';
+          break;
+        case 'take_cover':
+          pose = 'crouch';
+          break;
+        case 'peek_shoot':
+        case 'alert':
+          pose = 'aim';
+          break;
+        case 'advance':
+        case 'flank':
+          pose = this.currentMoveSpeed > 0.2 ? 'run' : 'aim';
+          break;
+        case 'idle':
+          pose = this.currentMoveSpeed > 0.2 ? 'walk' : 'idle';
+          break;
+        case 'dead':
+          pose = 'dead';
+          break;
+      }
     }
 
     this.model.updateAnimation(dt, pose, Math.max(1.5, this.currentMoveSpeed));
+  }
+
+  protected snapToGround(ctx: EnemyUpdateContext): void {
+    const ray = new Ray(
+      new Vector3(this.position.x, this.position.y + 1.1, this.position.z),
+      new Vector3(0, -1, 0),
+      2.6
+    );
+    const hit = ctx.scene.pickWithRay(ray, (m) => ctx.isWorldCollisionMesh(m));
+    if (hit?.hit && hit.pickedPoint && Math.abs(hit.pickedPoint.y - this.position.y) <= 1.2) {
+      this.position.y = hit.pickedPoint.y;
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -734,7 +772,7 @@ export abstract class EnemyBase {
         dirX = rightDir.x;
         dirZ = rightDir.z;
       } else {
-        // Blocked in all forward directions — let anti-softlock handle if prolonged
+        // Blocked in all forward directions: let anti-softlock handle if prolonged
         return false;
       }
     }
@@ -885,14 +923,24 @@ export abstract class EnemyBase {
 
     const muzzleVec = fromVector3(muzzle);
     const endVec = fromVector3(endPoint);
+    const dirVec = fromVector3(dir);
 
-    // Muzzle flash VFX
+    // Muzzle flash VFX from real weapon muzzle anchor
     ctx.eventBus.emit('vfx:spawn', {
       type: 'muzzle_flash',
       position: muzzleVec,
-      normal: fromVector3(dir),
+      normal: dirVec,
+      direction: dirVec,
       color: this.config.weaponId === 'sniper' ? '#FF5544' : '#FFAD42',
       intensity: 1.0,
+    });
+
+    // Subtle lingering barrel gunsmoke wisp
+    ctx.eventBus.emit('vfx:spawn', {
+      type: 'gunsmoke',
+      position: muzzleVec,
+      direction: dirVec,
+      intensity: 0.65,
     });
 
     // Tracer VFX
@@ -900,6 +948,7 @@ export abstract class EnemyBase {
       type: 'tracer',
       position: muzzleVec,
       endPosition: endVec,
+      direction: dirVec,
       color: this.config.weaponId === 'sniper' ? '#FF6655' : '#FFD07A',
     });
 

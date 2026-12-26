@@ -2,17 +2,43 @@ const STYLE_ELEMENT_ID = 'conduit-ui-styles';
 
 export const CONDUIT_UI_CSS = `
 /* ============================================================================
-   THE CONDUIT — Sci-Fi Visor HUD & Menu Theme
-   Responsive for 1280x720 and 1920x1080 with zero overlap
+   THE CONDUIT (2009) | 1-to-1 Console-to-PC UI & HUD Stylesheet
+   Zero external fonts, zero browser cards, zero em-dashes, PC + Gamepad only
    ============================================================================ */
+
+:root {
+  --bg-conspiracy-deep: #090D18;
+  --bg-conspiracy-mid: #161E36;
+  --bg-reticle-blue: #4E74B8;
+  --rail-line-idle: #3B5585;
+  --rail-line-active: #E8F0FF;
+  --rail-text-idle: #6B92D8;
+  --rail-text-active: #FFFFFF;
+  --panel-bg: rgba(7, 11, 20, 0.88);
+  --panel-border: #526A94;
+  --panel-wedge: #6D82A8;
+  --accent-bronze: #C48952;
+  --accent-bronze-dark: #7E4F2C;
+  --btn-steel-top: #8FA4C8;
+  --btn-steel-bot: #3B4D6E;
+  --hud-frame-bg: rgba(10, 14, 18, 0.78);
+  --hud-frame-stroke: rgba(235, 242, 250, 0.90);
+  --hud-hp-green: #5AFF63;
+  --hud-hp-amber: #F5B82E;
+  --hud-hp-red: #FF2626;
+  --hud-ammo-low: #F5E842;
+  --hud-log-objective: #F5E842;
+  --hud-log-checkpoint: #6CB4FF;
+  --hud-chevron-amber: #D88A40;
+}
 
 .conduit-ui-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  font-family: 'Eurostile', 'Orbitron', 'Rajdhani', 'Segoe UI', system-ui, sans-serif;
-  color: #e6f6ff;
-  letter-spacing: 0.04em;
+  font-family: 'Eurostile', 'Microgramma D Extended', 'Bank Gothic', 'Orbitron', 'Segoe UI', 'Trebuchet MS', sans-serif;
+  color: #EEF5FF;
+  letter-spacing: 0.045em;
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
@@ -22,67 +48,758 @@ export const CONDUIT_UI_CSS = `
   display: none !important;
 }
 
-/* ---------- Curved Sci-Fi Visor Perimeter Accents ---------- */
+/* ---------- Animations ---------- */
 
-.conduit-visor-frame {
+.conduit-spin-slow {
+  transform-origin: 170px 170px;
+  animation: conduitSpinCW 42s linear infinite;
+}
+
+.conduit-spin-reverse {
+  transform-origin: 170px 170px;
+  animation: conduitSpinCCW 26s linear infinite;
+}
+
+@keyframes conduitSpinCW {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes conduitSpinCCW {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes conduitPulseCritical {
+  0%, 100% { filter: brightness(0.86); }
+  50% { filter: brightness(1.28); }
+}
+
+@keyframes conduitFeedIn {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes conduitBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* ============================================================================
+   LOADING SCREEN (ASE Rotating Reticle + Metallic Progress Bar)
+   ============================================================================ */
+
+.conduit-loading-screen {
   position: absolute;
   inset: 0;
-  pointer-events: none;
-  z-index: 1;
+  pointer-events: auto;
+  z-index: 40;
+  background:
+    radial-gradient(circle at 50% 44%, #15213D 0%, #0A1020 56%, #050811 100%),
+    repeating-linear-gradient(
+      30deg,
+      rgba(90, 134, 212, 0.045) 0px,
+      rgba(90, 134, 212, 0.045) 1px,
+      transparent 1px,
+      transparent 28px
+    ),
+    repeating-linear-gradient(
+      150deg,
+      rgba(90, 134, 212, 0.045) 0px,
+      rgba(90, 134, 212, 0.045) 1px,
+      transparent 1px,
+      transparent 28px
+    );
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
 }
 
-.conduit-visor-corner {
+.conduit-loading-title {
+  font-size: clamp(18px, 1.9vw, 24px);
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #F4F8FF;
+  text-shadow: 0 0 14px rgba(110, 160, 245, 0.55);
+}
+
+.conduit-loading-sub {
+  font-size: 12px;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: #7D9FD6;
+  margin-top: -10px;
+}
+
+.conduit-loading-track-wrap {
+  width: min(440px, 78vw);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.conduit-loading-track {
+  width: 100%;
+  height: 7px;
+  background: rgba(12, 20, 36, 0.92);
+  border: 1px solid #4E6A9E;
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+  overflow: hidden;
+}
+
+.conduit-loading-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #4B7DD6 0%, #8BB8FF 68%, #FFFFFF 100%);
+  box-shadow: 0 0 12px rgba(120, 178, 255, 0.8);
+  transition: width 0.14s ease-out;
+}
+
+.conduit-loading-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'Consolas', 'Menlo', monospace;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: #96B5E8;
+  text-transform: uppercase;
+}
+
+/* ============================================================================
+   1-TO-1 RETAIL MAIN MENU (ref_01 & ref_05)
+   Full-bleed 3D backdrop, left ASE blueprint reticle, upper-right circuit rails,
+   lower-center-right silver wordmark, bottom-left single-line description.
+   ZERO bottom controls legend.
+   ============================================================================ */
+
+.conduit-main-menu {
   position: absolute;
-  width: clamp(54px, 5vw, 96px);
-  height: clamp(54px, 5vw, 96px);
-  border-color: rgba(88, 212, 255, 0.28);
-  border-style: solid;
-  border-width: 0;
-  transition: border-color 0.25s ease, opacity 0.25s ease;
+  inset: 0;
+  pointer-events: auto;
+  z-index: 22;
+  background:
+    radial-gradient(ellipse at 28% 42%, rgba(22, 34, 68, 0.28) 0%, rgba(9, 13, 24, 0.64) 62%, rgba(5, 8, 16, 0.86) 100%),
+    linear-gradient(90deg, rgba(8, 12, 24, 0.42) 0%, rgba(8, 12, 24, 0.24) 48%, rgba(7, 11, 22, 0.72) 100%);
 }
 
-.conduit-visor-corner.tl {
-  top: 10px;
-  left: 10px;
-  border-top-width: 2px;
-  border-left-width: 2px;
-  border-top-left-radius: 18px;
+.conduit-main-motif {
+  position: absolute;
+  left: clamp(24px, 4.2vw, 76px);
+  top: clamp(72px, 14vh, 148px);
+  width: clamp(220px, 24vw, 350px);
+  height: clamp(220px, 24vw, 350px);
+  opacity: 0.62;
+  pointer-events: none;
+  filter: drop-shadow(0 0 16px rgba(72, 116, 198, 0.35));
 }
 
-.conduit-visor-corner.tr {
-  top: 10px;
-  right: 10px;
-  border-top-width: 2px;
-  border-right-width: 2px;
-  border-top-right-radius: 18px;
+.conduit-ase-motif-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
-.conduit-visor-corner.bl {
-  bottom: 10px;
-  left: 10px;
-  border-bottom-width: 2px;
-  border-left-width: 2px;
-  border-bottom-left-radius: 18px;
+/* Upper-Right Slanted Circuit-Rail Menu Stack */
+.conduit-rail-menu {
+  position: absolute;
+  right: 0;
+  top: clamp(84px, 15vh, 146px);
+  width: clamp(410px, 42vw, 620px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(6px, 1.1vh, 12px);
+  pointer-events: auto;
 }
 
-.conduit-visor-corner.br {
-  bottom: 10px;
-  right: 10px;
-  border-bottom-width: 2px;
-  border-right-width: 2px;
-  border-bottom-right-radius: 18px;
+.conduit-rail-menu.pause-rails {
+  top: clamp(138px, 24vh, 210px);
 }
 
-.conduit-hud.ase-active .conduit-visor-corner {
-  border-color: rgba(62, 238, 255, 0.72);
+.conduit-rail-item {
+  position: relative;
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  height: clamp(48px, 6.8vh, 62px);
+  cursor: pointer;
+  color: var(--rail-text-idle);
+  text-align: right;
+  outline: none;
+  display: block;
 }
 
-.conduit-hud.low-hp .conduit-visor-corner {
-  border-color: rgba(255, 62, 62, 0.75);
+.conduit-rail-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
-/* ---------- Low-HP Red Vignette & ASE Spectral Vignette ---------- */
+.conduit-rail-hex {
+  color: rgba(74, 118, 196, 0.42);
+  transition: color 0.14s ease, opacity 0.14s ease;
+}
 
+.conduit-rail-line {
+  stroke: var(--rail-line-idle);
+  stroke-width: 1.35;
+  transition: stroke 0.14s ease, stroke-width 0.14s ease, filter 0.14s ease;
+}
+
+.conduit-rail-label-wrap {
+  position: absolute;
+  right: 17.5%;
+  bottom: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.conduit-rail-label {
+  font-size: clamp(18px, 1.85vw, 25px);
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  color: var(--rail-text-idle);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+  transition: color 0.14s ease, text-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.conduit-rail-pip {
+  opacity: 0;
+  transform: translateX(-6px) scale(0.8);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+  filter: drop-shadow(0 0 6px rgba(210, 232, 255, 0.85));
+}
+
+.conduit-rail-item:hover .conduit-rail-label,
+.conduit-rail-item.focused .conduit-rail-label {
+  color: var(--rail-text-active);
+  text-shadow: 0 0 14px rgba(175, 214, 255, 0.78), 0 2px 6px rgba(0, 0, 0, 0.95);
+  transform: translateX(-3px);
+}
+
+.conduit-rail-item:hover .conduit-rail-line,
+.conduit-rail-item.focused .conduit-rail-line {
+  stroke: var(--rail-line-active);
+  stroke-width: 1.9;
+  filter: drop-shadow(0 0 6px rgba(190, 222, 255, 0.72));
+}
+
+.conduit-rail-item:hover .conduit-rail-hex,
+.conduit-rail-item.focused .conduit-rail-hex {
+  color: rgba(145, 195, 255, 0.72);
+}
+
+.conduit-rail-item:hover .conduit-rail-pip,
+.conduit-rail-item.focused .conduit-rail-pip {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+}
+
+/* Iconic Wordmark Placement (ref_05: lower-center-right) */
+.conduit-wordmark-anchor {
+  position: absolute;
+  left: 33%;
+  right: 8%;
+  top: clamp(410px, 60vh, 660px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.conduit-wordmark-svg {
+  width: min(640px, 56vw);
+  height: auto;
+  display: block;
+}
+
+.conduit-wordmark-sub {
+  margin-top: 2px;
+  font-size: clamp(10px, 0.92vw, 12px);
+  font-weight: 600;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: #93B2E2;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+}
+
+/* Single Clean Bottom-Left Context Line (ref_05) */
+.conduit-context-line {
+  position: absolute;
+  left: clamp(36px, 5vw, 72px);
+  bottom: clamp(28px, 5.2vh, 52px);
+  max-width: 64vw;
+  font-size: clamp(13px, 1.15vw, 16px);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: #EBF3FF;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.96);
+  pointer-events: none;
+}
+
+/* ============================================================================
+   SUBMENU ARCHITECTURE (ref_02 Profile Select / ref_03 Metallic Tiles)
+   Top-right header over full-width double hairline + white right bevel tab
+   ============================================================================ */
+
+.conduit-submenu-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  z-index: 25;
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(18, 28, 54, 0.72) 0%, rgba(7, 11, 22, 0.88) 72%, rgba(4, 7, 15, 0.94) 100%),
+    repeating-linear-gradient(
+      30deg,
+      rgba(80, 122, 198, 0.04) 0px,
+      rgba(80, 122, 198, 0.04) 1px,
+      transparent 1px,
+      transparent 30px
+    );
+  backdrop-filter: blur(4px);
+}
+
+.conduit-page-header {
+  position: absolute;
+  top: clamp(18px, 3.2vh, 38px);
+  left: clamp(32px, 4.5vw, 68px);
+  right: clamp(32px, 4.5vw, 68px);
+  pointer-events: none;
+}
+
+.conduit-page-title-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-right: clamp(46px, 6vw, 88px);
+  margin-bottom: 4px;
+}
+
+.conduit-page-title {
+  margin: 0;
+  font-size: clamp(20px, 2.1vw, 30px);
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #F4F8FF;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+}
+
+.conduit-header-rule {
+  position: relative;
+  height: 7px;
+  border-top: 1.5px solid #5B79AD;
+  border-bottom: 1px solid rgba(91, 121, 173, 0.45);
+}
+
+.conduit-header-tab {
+  position: absolute;
+  right: 0;
+  top: -1px;
+  width: clamp(58px, 6.4vw, 92px);
+  height: 9px;
+  background: #F4F8FF;
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  box-shadow: 0 0 10px rgba(205, 228, 255, 0.7);
+}
+
+/* Chamfered Conduit Frame (ref_02 horizontal bar language) */
+.conduit-dossier-stage {
+  position: absolute;
+  top: clamp(70px, 10.6vh, 114px);
+  bottom: clamp(22px, 4vh, 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(960px, 88vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.conduit-chamfer-frame {
+  position: relative;
+  background: var(--panel-bg);
+  border: 1.5px solid var(--panel-border);
+  clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 26px 100%, 0 calc(100% - 26px));
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65), inset 0 0 24px rgba(56, 86, 142, 0.14);
+  padding: clamp(12px, 1.9vh, 22px) clamp(18px, 2.2vw, 28px);
+  overflow-y: auto;
+}
+
+/* Signature metallic slate top-right wedge (ref_02) */
+.conduit-chamfer-frame::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 34px;
+  height: 34px;
+  background: linear-gradient(135deg, transparent 42%, var(--panel-wedge) 42%, var(--panel-wedge) 66%, transparent 66%);
+  pointer-events: none;
+}
+
+/* Metallic Console Buttons (Steel-Blue & Warm Bronze from ref_03) */
+.conduit-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: auto;
+}
+
+.conduit-metal-btn {
+  appearance: none;
+  cursor: pointer;
+  pointer-events: auto;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 10px 24px;
+  color: #F2F7FF;
+  background: linear-gradient(180deg, #6E85AD 0%, #3E5278 52%, #2B3B58 100%);
+  border: 1px solid #96AED6;
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  transition: filter 0.12s ease, transform 0.12s ease, border-color 0.12s ease;
+}
+
+.conduit-metal-btn:hover,
+.conduit-metal-btn:focus-visible {
+  outline: none;
+  filter: brightness(1.2);
+  border-color: #FFFFFF;
+  transform: translateY(-1px);
+}
+
+.conduit-metal-btn.bronze {
+  background: linear-gradient(180deg, #D89F6A 0%, #B47944 52%, #7E4F2C 100%);
+  border-color: #F0C69B;
+  color: #FFFFFF;
+}
+
+/* ---------- Mission Briefing Dossier ---------- */
+
+.conduit-briefing-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid rgba(98, 128, 182, 0.35);
+}
+
+.conduit-briefing-title {
+  margin: 0;
+  font-size: clamp(18px, 1.8vw, 24px);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: #F4F8FF;
+}
+
+.conduit-briefing-meta {
+  font-family: 'Consolas', 'Menlo', monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  color: #8CAAD8;
+  margin-top: 3px;
+}
+
+.conduit-briefing-body {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.56;
+  color: #DDE9FA;
+}
+
+.conduit-briefing-objectives {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conduit-briefing-objectives li {
+  padding: 8px 12px;
+  background: rgba(16, 26, 46, 0.72);
+  border-left: 3px solid var(--accent-bronze);
+  font-size: 13px;
+  color: #EAF2FF;
+}
+
+/* ---------- Settings Category Tabs & Rows (PC + Gamepad ONLY) ---------- */
+
+.conduit-tabs-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.conduit-tab-btn {
+  appearance: none;
+  cursor: pointer;
+  pointer-events: auto;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  padding: 9px 22px;
+  color: #7E9FD6;
+  background: rgba(8, 14, 26, 0.88);
+  border: 1px solid #445B84;
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.conduit-tab-btn:hover {
+  color: #FFFFFF;
+  border-color: #7EA0D6;
+}
+
+.conduit-tab-btn.active {
+  color: #FFFFFF;
+  background: linear-gradient(180deg, #7C94BC 0%, #3E5276 100%);
+  border-color: #DCE8FF;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.conduit-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.conduit-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 6px 13px;
+  background: rgba(12, 20, 36, 0.78);
+  border: 1px solid rgba(82, 106, 148, 0.45);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+}
+
+.conduit-setting-row:hover {
+  border-color: #88A8DF;
+  background: rgba(24, 38, 66, 0.82);
+}
+
+.conduit-setting-name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #EDF4FF;
+}
+
+.conduit-setting-desc {
+  font-size: 10.5px;
+  color: #84A0CC;
+  margin-top: 1px;
+}
+
+.conduit-setting-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 220px;
+  justify-content: flex-end;
+}
+
+.conduit-slider {
+  width: 152px;
+  accent-color: #84A9E8;
+  cursor: pointer;
+}
+
+.conduit-slider-val {
+  font-family: 'Consolas', 'Menlo', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 48px;
+  text-align: right;
+  color: #DCEBFF;
+}
+
+.conduit-seg-group {
+  display: inline-flex;
+  border: 1px solid #59729E;
+  background: rgba(6, 10, 18, 0.92);
+}
+
+.conduit-seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #7D9DD2;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.conduit-seg-btn.active {
+  background: linear-gradient(180deg, #869FC9 0%, #3E5278 100%);
+  color: #FFFFFF;
+}
+
+/* Two-column Input Bindings inside SETTINGS > CONTROLS */
+.conduit-bindings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 7px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(92, 120, 170, 0.32);
+}
+
+.conduit-bindings-col {
+  background: rgba(9, 15, 28, 0.82);
+  border: 1px solid rgba(82, 106, 148, 0.42);
+  padding: 8px 12px;
+}
+
+.conduit-bindings-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-bronze);
+  margin-bottom: 6px;
+}
+
+.conduit-bind-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 14px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.conduit-bind-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: #C8DAF5;
+}
+
+.conduit-bind-key {
+  font-family: 'Consolas', 'Menlo', monospace;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+/* ---------- Mission Completed / Failed Debrief (ref_07 Hex Grid) ---------- */
+
+.conduit-debrief-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  z-index: 28;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(34, 50, 66, 0.88) 0%, rgba(16, 24, 34, 0.95) 100%),
+    repeating-linear-gradient(
+      30deg,
+      rgba(90, 166, 198, 0.12) 0px,
+      rgba(90, 166, 198, 0.12) 1px,
+      transparent 1px,
+      transparent 34px
+    ),
+    repeating-linear-gradient(
+      150deg,
+      rgba(90, 166, 198, 0.12) 0px,
+      rgba(90, 166, 198, 0.12) 1px,
+      transparent 1px,
+      transparent 34px
+    );
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+
+.conduit-debrief-title {
+  margin: 0;
+  font-size: clamp(30px, 3.6vw, 48px);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #F4F9FF;
+  text-shadow: 0 0 20px rgba(130, 200, 240, 0.5), 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+
+.conduit-debrief-title.failed {
+  border-bottom: 2px solid #E53935;
+  padding-bottom: 6px;
+}
+
+.conduit-debrief-sub {
+  margin: -10px 0 0;
+  font-size: 13.5px;
+  color: #C2D8EC;
+  letter-spacing: 0.05em;
+}
+
+.conduit-debrief-stats {
+  width: min(820px, 88vw);
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.conduit-debrief-stat {
+  background: rgba(8, 14, 24, 0.84);
+  border: 1px solid #53729A;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  padding: 12px 10px;
+  text-align: center;
+}
+
+.conduit-debrief-stat-label {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #8CB0D8;
+  margin-bottom: 4px;
+}
+
+.conduit-debrief-stat-val {
+  font-family: 'Consolas', 'Menlo', monospace;
+  font-size: 22px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.conduit-debrief-actions {
+  display: flex;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+/* ============================================================================
+   1-TO-1 IN-GAME HUD (ref_08, ref_09, ref_10, ref_11, ref_12)
+   ============================================================================ */
+
+/* Low-HP red peripheral pulse (active only <30% HP) */
 .conduit-lowhp-vignette {
   position: absolute;
   inset: 0;
@@ -91,690 +808,425 @@ export const CONDUIT_UI_CSS = `
   opacity: 0;
   background: radial-gradient(
     ellipse at center,
-    rgba(190, 12, 18, 0) 48%,
-    rgba(195, 16, 22, 0.36) 80%,
-    rgba(220, 14, 24, 0.72) 100%
+    rgba(195, 16, 20, 0) 52%,
+    rgba(205, 18, 22, 0.34) 82%,
+    rgba(225, 14, 22, 0.72) 100%
   );
   transition: opacity 0.14s ease;
 }
 
 .conduit-lowhp-vignette.pulsing {
-  animation: conduitLowHpPulse 1.05s ease-in-out infinite;
+  animation: conduitPulseCritical 1.05s ease-in-out infinite;
 }
 
-@keyframes conduitLowHpPulse {
-  0%, 100% { filter: brightness(0.88); }
-  50% { filter: brightness(1.25); }
-}
-
+/* Subtle ASE spectral tint */
 .conduit-ase-vignette {
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 2;
   opacity: 0;
-  background:
-    radial-gradient(
-      ellipse at center,
-      rgba(16, 175, 225, 0) 52%,
-      rgba(18, 170, 225, 0.18) 82%,
-      rgba(12, 195, 255, 0.42) 100%
-    ),
-    repeating-linear-gradient(
-      0deg,
-      rgba(80, 225, 255, 0.03) 0px,
-      rgba(80, 225, 255, 0.03) 1px,
-      transparent 1px,
-      transparent 4px
-    );
-  transition: opacity 0.25s ease;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(24, 156, 220, 0) 56%,
+    rgba(22, 130, 210, 0.16) 85%,
+    rgba(26, 172, 240, 0.34) 100%
+  );
+  transition: opacity 0.22s ease;
 }
 
 .conduit-hud.ase-active .conduit-ase-vignette {
   opacity: 1;
 }
 
-/* ---------- Sniper / ADS Optic Overlay ---------- */
-
-.conduit-ads-vignette {
+/* SCAR / Sniper Mil-Dot Scope Overlay (ref_11_hud_scar_scope.png) */
+.conduit-scope-overlay {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 2;
+  z-index: 4;
   opacity: 0;
   background: radial-gradient(
     circle at center,
-    rgba(0, 0, 0, 0) 36%,
-    rgba(3, 10, 20, 0.45) 75%,
-    rgba(2, 6, 14, 0.85) 100%
+    rgba(0, 12, 20, 0) 27%,
+    rgba(2, 8, 16, 0.56) 33%,
+    rgba(1, 4, 10, 0.94) 41%
   );
-  transition: opacity 0.15s ease;
-}
-
-.conduit-ads-vignette.active {
-  opacity: 1;
-}
-
-.conduit-ads-vignette.sniper-scope {
-  background: radial-gradient(
-    circle at center,
-    rgba(0, 24, 38, 0.04) 27%,
-    rgba(0, 14, 24, 0.48) 31%,
-    rgba(1, 5, 10, 0.96) 34%
-  );
-}
-
-.conduit-scope-reticle {
-  position: absolute;
-  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: none;
-  z-index: 5;
-  opacity: 0;
-  transition: opacity 0.14s ease;
+  transition: opacity 0.12s ease;
 }
 
-.conduit-scope-reticle.active {
+.conduit-scope-overlay.active {
   opacity: 1;
 }
 
-.conduit-scope-reticle svg {
-  width: min(68vh, 68vw);
-  height: min(68vh, 68vw);
+.conduit-scope-overlay svg {
+  width: min(74vh, 74vw);
+  height: min(74vh, 74vw);
 }
 
-/* ---------- Shared Conduit Chamfered HUD Capsule ---------- */
-
-.conduit-capsule {
+/* Shared 1-to-1 Conduit HUD Beveled Dark-Glass Capsule */
+.conduit-hud-box {
   position: relative;
-  background: linear-gradient(180deg, rgba(6, 14, 24, 0.84) 0%, rgba(4, 10, 18, 0.9) 100%);
-  border: 1.5px solid rgba(196, 236, 255, 0.72);
-  box-shadow:
-    0 0 14px rgba(32, 184, 255, 0.18),
-    inset 0 0 12px rgba(48, 192, 255, 0.1);
+  background: var(--hud-frame-bg);
+  border: 1.5px solid var(--hud-frame-stroke);
   clip-path: polygon(
-    10px 0%,
-    calc(100% - 10px) 0%,
-    100% 10px,
-    100% calc(100% - 10px),
-    calc(100% - 10px) 100%,
-    10px 100%,
-    0% calc(100% - 10px),
-    0% 10px
+    7px 0%,
+    calc(100% - 7px) 0%,
+    100% 7px,
+    100% calc(100% - 7px),
+    calc(100% - 7px) 100%,
+    7px 100%,
+    0% calc(100% - 7px),
+    0% 7px
   );
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
 }
 
-/* ---------- TOP-LEFT: Health, Grenades, Status Feed ---------- */
+/* ---------- TOP-LEFT: Health Bar + Grenade Belt + Floating Event Feed ---------- */
 
-.conduit-top-left {
+.conduit-hud-tl {
   position: absolute;
-  top: clamp(16px, 2.2vh, 28px);
-  left: clamp(20px, 2.2vw, 36px);
-  width: clamp(238px, 19vw, 300px);
+  left: clamp(28px, 4.4vw, 64px);
+  top: clamp(22px, 4.6vh, 42px);
+  width: clamp(226px, 18.4vw, 276px);
   z-index: 6;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
-.conduit-health-capsule {
-  padding: 8px 12px;
+.conduit-hp-capsule {
+  height: 24px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
-  gap: 10px;
 }
 
-.conduit-health-track {
-  flex: 1;
-  height: 12px;
-  background: rgba(10, 24, 34, 0.95);
-  border: 1px solid rgba(165, 224, 255, 0.35);
-  border-radius: 2px;
+.conduit-hp-track {
+  width: 100%;
+  height: 7px;
+  background: rgba(90, 22, 22, 0.55);
+  border-radius: 1px;
   overflow: hidden;
-  position: relative;
 }
 
-.conduit-health-fill {
+.conduit-hp-fill {
   height: 100%;
   width: 100%;
-  background: linear-gradient(90deg, #18c852 0%, #38ff7a 65%, #8effb0 100%);
-  box-shadow: 0 0 12px rgba(46, 245, 114, 0.65);
-  transition: width 0.12s ease-out, background 0.2s ease;
+  background: linear-gradient(180deg, #8AFF90 0%, #5AFF63 45%, #1EBC36 100%);
+  box-shadow: 0 0 8px rgba(90, 255, 99, 0.65);
+  transition: width 0.1s ease-out, background 0.18s ease;
 }
 
-.conduit-health-fill.warn {
-  background: linear-gradient(90deg, #d68d14 0%, #ffbe2e 70%, #ffe382 100%);
-  box-shadow: 0 0 12px rgba(255, 190, 46, 0.65);
+.conduit-hp-fill.warn {
+  background: linear-gradient(180deg, #FFE07D 0%, #F5B82E 55%, #C98212 100%);
+  box-shadow: 0 0 8px rgba(245, 184, 46, 0.65);
 }
 
-.conduit-health-fill.critical {
-  background: linear-gradient(90deg, #b8141e 0%, #ff3642 75%, #ff8289 100%);
-  box-shadow: 0 0 14px rgba(255, 54, 66, 0.8);
-}
-
-.conduit-health-value {
-  font-family: 'Share Tech Mono', 'Consolas', 'SF Mono', monospace;
-  font-size: 13px;
-  font-weight: 700;
-  min-width: 30px;
-  text-align: right;
-  color: #cfffe0;
-  text-shadow: 0 0 8px rgba(46, 245, 114, 0.45);
+.conduit-hp-fill.critical {
+  background: linear-gradient(180deg, #FF7878 0%, #FF2626 55%, #B81212 100%);
+  box-shadow: 0 0 10px rgba(255, 38, 38, 0.85);
 }
 
 .conduit-grenade-capsule {
-  padding: 6px 12px;
+  height: 36px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  padding: 0 10px;
 }
 
-.conduit-grenade-icons {
+.conduit-grenade-active {
+  width: 26%;
+  height: 100%;
   display: flex;
   align-items: center;
+  justify-content: center;
+  border-right: 1.5px solid rgba(235, 242, 250, 0.72);
+  padding-right: 6px;
+}
+
+.conduit-grenade-reserve {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
   gap: 8px;
+  padding-left: 10px;
 }
 
-.conduit-grenade-icon {
-  width: 18px;
-  height: 22px;
-  color: #e6f7ff;
-  filter: drop-shadow(0 0 5px rgba(96, 215, 255, 0.55));
-  transition: opacity 0.18s ease, transform 0.18s ease;
+.conduit-grenade-svg {
+  width: 17px;
+  height: 21px;
+  color: #F4F9FF;
+  transition: opacity 0.15s ease;
 }
 
-.conduit-grenade-icon.empty {
-  opacity: 0.2;
-  filter: none;
+.conduit-grenade-svg.small {
+  width: 14px;
+  height: 17px;
 }
 
-.conduit-key-hint {
-  font-family: 'Share Tech Mono', 'Consolas', monospace;
-  font-size: 11px;
-  color: rgba(145, 216, 255, 0.72);
-  padding: 1px 5px;
-  border: 1px solid rgba(110, 200, 255, 0.35);
-  border-radius: 3px;
-  background: rgba(8, 22, 36, 0.75);
+.conduit-grenade-svg.empty {
+  opacity: 0.18;
 }
 
-.conduit-status-feed {
-  margin-top: 4px;
+.conduit-event-feed {
+  margin-top: 8px;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 
-.conduit-feed-item {
+.conduit-feed-line {
   font-size: clamp(12px, 1.05vw, 14px);
-  font-weight: 600;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92), 0 0 8px rgba(0, 0, 0, 0.65);
-  animation: conduitFeedIn 0.22s ease-out;
+  font-weight: 500;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.96), 0 0 6px rgba(0, 0, 0, 0.85);
+  animation: conduitFeedIn 0.18s ease-out;
   transition: opacity 0.35s ease;
 }
 
-.conduit-feed-item.objective {
-  color: #f4ea4e;
-}
+.conduit-feed-line.objective { color: var(--hud-log-objective); }
+.conduit-feed-line.checkpoint { color: var(--hud-log-checkpoint); }
+.conduit-feed-line.pickup { color: #FFFFFF; }
+.conduit-feed-line.alert { color: #FF5B5B; }
 
-.conduit-feed-item.checkpoint {
-  color: #6cd2ff;
-}
+/* ---------- TOP-CENTER: Clean Minimalist Objective Strip (No Heavy Card) ---------- */
 
-.conduit-feed-item.pickup {
-  color: #e4f5ff;
-}
-
-.conduit-feed-item.alert {
-  color: #ff6e6e;
-}
-
-@keyframes conduitFeedIn {
-  from { opacity: 0; transform: translateX(-8px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-/* ---------- TOP-CENTER: Objective Banner & Zone ---------- */
-
-.conduit-top-center {
+.conduit-hud-tc {
   position: absolute;
-  top: clamp(14px, 2vh, 24px);
+  top: clamp(20px, 4.2vh, 38px);
   left: 50%;
   transform: translateX(-50%);
-  width: clamp(320px, 34vw, 500px);
+  max-width: 44vw;
   z-index: 6;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-}
-
-.conduit-objective-banner {
-  width: 100%;
-  padding: 7px 16px;
-  background: linear-gradient(180deg, rgba(6, 16, 28, 0.84) 0%, rgba(5, 11, 20, 0.88) 100%);
-  border-top: 2px solid rgba(86, 215, 255, 0.85);
-  border-bottom: 1px solid rgba(86, 215, 255, 0.35);
-  border-left: 1px solid rgba(86, 215, 255, 0.28);
-  border-right: 1px solid rgba(86, 215, 255, 0.28);
-  clip-path: polygon(12px 0%, calc(100% - 12px) 0%, 100% 100%, 0% 100%);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
+  gap: 2px;
+  pointer-events: none;
 }
 
-.conduit-zone-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
+.conduit-hud-zone {
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
-  color: #79d2ff;
-  opacity: 0.92;
+  color: #9BB8E4;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
 }
 
-.conduit-zone-sep {
-  color: rgba(121, 210, 255, 0.45);
-}
-
-.conduit-disk-badge {
-  color: #5ef2ff;
-}
-
-.conduit-objective-row {
-  margin-top: 2px;
+.conduit-hud-obj-line {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  width: 100%;
+  gap: 8px;
+  font-size: clamp(12px, 1.05vw, 14px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #FFFFFF;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.95);
 }
 
-.conduit-objective-diamond {
-  width: 9px;
-  height: 9px;
-  background: #f5de4c;
-  transform: rotate(45deg);
-  box-shadow: 0 0 8px rgba(245, 222, 76, 0.8);
-  flex-shrink: 0;
+.conduit-hud-obj-dist {
+  font-family: 'Consolas', 'Menlo', monospace;
+  color: #F5E842;
 }
 
-.conduit-objective-title {
-  font-size: clamp(12px, 1.05vw, 15px);
-  font-weight: 700;
-  color: #f1faff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+.conduit-hud-disks {
+  font-family: 'Consolas', 'Menlo', monospace;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: #6CB4FF;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
 }
 
-.conduit-objective-dist {
-  font-family: 'Share Tech Mono', 'Consolas', monospace;
-  font-size: 12px;
-  font-weight: 700;
-  color: #f5de4c;
-  padding: 1px 6px;
-  background: rgba(245, 222, 76, 0.12);
-  border: 1px solid rgba(245, 222, 76, 0.42);
-  border-radius: 3px;
-  flex-shrink: 0;
-}
+/* ---------- TOP-RIGHT: Active Weapon + 7-Seg LED + Docked Secondary Slot ---------- */
 
-/* ---------- TOP-RIGHT: Weapon Icon & 7-Segment Ammo Counter ---------- */
-
-.conduit-top-right {
+.conduit-hud-tr {
   position: absolute;
-  top: clamp(16px, 2.2vh, 28px);
-  right: clamp(20px, 2.2vw, 36px);
-  width: clamp(216px, 17vw, 272px);
+  right: clamp(28px, 4.4vw, 64px);
+  top: clamp(22px, 4.6vh, 42px);
+  width: clamp(188px, 15.2vw, 224px);
   z-index: 6;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 5px;
+  gap: 3px;
 }
 
-.conduit-weapon-capsule {
+.conduit-weapon-box {
   width: 100%;
-  padding: 8px 14px 10px;
+  height: 74px;
+  padding: 5px 12px 6px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  justify-content: space-between;
 }
 
-.conduit-weapon-header {
+.conduit-weapon-box.ase-mode {
+  height: 48px;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+}
+
+.conduit-weapon-sil {
+  height: 32px;
+  width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
+  color: #FFFFFF;
+}
+
+.conduit-weapon-sil svg {
+  height: 30px;
+  width: auto;
+  max-width: 132px;
+}
+
+.conduit-ammo-led-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
   gap: 8px;
 }
 
-.conduit-weapon-icon {
-  height: 30px;
-  width: 108px;
-  color: #f0f9ff;
-  filter: drop-shadow(0 0 6px rgba(90, 212, 255, 0.4));
-}
-
-.conduit-weapon-name {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #8ad8ff;
-  text-align: right;
-}
-
-.conduit-ammo-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.conduit-lcd-box {
+.conduit-led-slot {
   position: relative;
-  font-family: 'Share Tech Mono', 'Consolas', 'SF Mono', monospace;
+  font-family: 'Consolas', 'Menlo', 'Courier New', monospace;
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
   line-height: 1;
 }
 
-.conduit-lcd-ghost {
-  color: rgba(145, 210, 255, 0.14);
+.conduit-led-ghost {
+  color: rgba(255, 255, 255, 0.13);
 }
 
-.conduit-lcd-live {
+.conduit-led-live {
   position: absolute;
   right: 0;
   top: 0;
-  color: #eefaff;
-  text-shadow: 0 0 10px rgba(105, 220, 255, 0.65);
+  color: #FFFFFF;
 }
 
-.conduit-ammo-mag {
-  font-size: clamp(24px, 2.1vw, 30px);
+.conduit-led-mag {
+  font-size: 24px;
 }
 
-.conduit-ammo-mag.low .conduit-lcd-live {
-  color: #ff5656;
-  text-shadow: 0 0 12px rgba(255, 65, 65, 0.8);
+.conduit-led-mag.low .conduit-led-live {
+  color: var(--hud-ammo-low);
+  text-shadow: 0 0 8px rgba(245, 232, 66, 0.7);
 }
 
-.conduit-ammo-reserve-pill {
-  padding: 3px 8px;
-  border: 1px solid rgba(176, 228, 255, 0.55);
-  background: rgba(10, 24, 38, 0.72);
-  transform: skewX(-12deg);
+.conduit-led-res-pill {
+  padding: 2px 7px;
+  border: 1px solid rgba(235, 242, 250, 0.65);
+  transform: skewX(-14deg);
 }
 
-.conduit-ammo-reserve {
-  font-size: clamp(16px, 1.35vw, 20px);
-  transform: skewX(12deg);
+.conduit-led-res {
+  font-size: 16px;
+  transform: skewX(14deg);
 }
 
-.conduit-ammo-reserve .conduit-lcd-live {
-  color: #a8dcff;
+.conduit-led-res .conduit-led-live {
+  color: #D6E6FA;
 }
 
-.conduit-reload-bar-track {
-  width: 100%;
-  height: 4px;
-  background: rgba(20, 46, 68, 0.75);
-  border-radius: 2px;
-  overflow: hidden;
+.conduit-reload-hairline {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 2px;
+  height: 2.5px;
+  background: rgba(255, 255, 255, 0.14);
   opacity: 0;
-  transition: opacity 0.12s ease;
+  transition: opacity 0.1s ease;
 }
 
-.conduit-reload-bar-track.active {
+.conduit-reload-hairline.active {
   opacity: 1;
 }
 
-.conduit-reload-bar-fill {
+.conduit-reload-hairline-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #27b9ff, #8df8ff);
-  box-shadow: 0 0 8px rgba(84, 225, 255, 0.8);
+  background: #82C8FF;
+  box-shadow: 0 0 6px #82C8FF;
 }
 
-.conduit-weapon-subrow {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 10px;
-  color: rgba(155, 215, 250, 0.72);
-  padding: 0 4px;
-}
-
-.conduit-reload-alert {
-  color: #ff6262;
-  font-weight: 700;
-  animation: conduitBlink 0.75s ease-in-out infinite;
-}
-
-@keyframes conduitBlink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-/* ---------- BOTTOM-LEFT: Circular Motion/Threat Radar ---------- */
-
-.conduit-radar-wrap {
-  position: absolute;
-  bottom: clamp(18px, 2.5vh, 30px);
-  left: clamp(20px, 2.2vw, 36px);
-  width: clamp(138px, 11.8vw, 174px);
-  height: clamp(138px, 11.8vw, 174px);
-  z-index: 6;
-  border-radius: 50%;
-  background: radial-gradient(circle at center, rgba(8, 22, 36, 0.82) 0%, rgba(4, 11, 20, 0.92) 100%);
-  border: 2px solid rgba(118, 222, 255, 0.62);
-  box-shadow:
-    0 0 18px rgba(34, 186, 255, 0.25),
-    inset 0 0 22px rgba(24, 150, 220, 0.22);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.conduit-radar-canvas {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  display: block;
-}
-
-.conduit-radar-label {
-  position: absolute;
-  bottom: -18px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-family: 'Share Tech Mono', 'Consolas', monospace;
-  font-size: 10px;
-  color: rgba(132, 214, 255, 0.82);
-  letter-spacing: 0.14em;
-  white-space: nowrap;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
-}
-
-/* ---------- BOTTOM-CENTER: Radio Comms & Subtitles ---------- */
-
-.conduit-comms-wrap {
-  position: absolute;
-  bottom: clamp(20px, 2.6vh, 32px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(620px, 52vw);
-  z-index: 7;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.22s ease, transform 0.22s ease;
-}
-
-.conduit-comms-wrap.visible {
-  opacity: 1;
-}
-
-.conduit-comms-box {
-  display: flex;
-  align-items: stretch;
-  gap: 12px;
-  padding: 10px 14px;
-  background: linear-gradient(135deg, rgba(6, 17, 30, 0.92) 0%, rgba(4, 10, 20, 0.94) 100%);
-  border: 1.5px solid rgba(92, 214, 255, 0.65);
-  border-left: 4px solid #35d4ff;
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
-  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.55), 0 0 16px rgba(32, 188, 255, 0.2);
-}
-
-.conduit-comms-box.urgent {
-  border-color: rgba(255, 176, 62, 0.8);
-  border-left-color: #ffaa2b;
-}
-
-.conduit-comms-portrait {
-  width: 52px;
-  height: 52px;
-  flex-shrink: 0;
-  border: 1px solid rgba(114, 216, 255, 0.55);
-  background: radial-gradient(circle at 50% 35%, rgba(36, 120, 170, 0.45), rgba(6, 18, 32, 0.95));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  overflow: hidden;
-}
-
-.conduit-comms-portrait::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(
-    0deg,
-    rgba(110, 230, 255, 0.1) 0px,
-    rgba(110, 230, 255, 0.1) 1px,
-    transparent 1px,
-    transparent 3px
-  );
-}
-
-.conduit-comms-portrait svg {
-  width: 38px;
-  height: 38px;
-  position: relative;
-  z-index: 1;
-}
-
-.conduit-comms-content {
+/* ASE mode charge track inside top-right capsule */
+.conduit-ase-bar-wrap {
   flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
   gap: 4px;
 }
 
-.conduit-comms-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.conduit-comms-speaker-group {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-
-.conduit-comms-speaker {
-  font-size: 12px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: #5ee2ff;
-}
-
-.conduit-comms-role {
+.conduit-ase-bar-label {
+  font-family: 'Consolas', monospace;
   font-size: 10px;
-  color: rgba(154, 212, 245, 0.72);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.14em;
+  color: #82C8FF;
 }
 
-.conduit-comms-waveform {
+.conduit-ase-bar-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.conduit-ase-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #5298F0 0%, #94E2FF 100%);
+}
+
+/* Secondary Holstered Weapon Dock (ref_08, ref_09) */
+.conduit-secondary-dock {
+  width: 112px;
+  height: 28px;
+  padding: 3px 8px;
   display: flex;
   align-items: center;
-  gap: 2px;
-  height: 16px;
-  flex-shrink: 0;
+  justify-content: center;
 }
 
-.conduit-wave-bar {
-  width: 2.5px;
-  height: 4px;
-  background: #4ce3ff;
-  border-radius: 1px;
-  box-shadow: 0 0 6px rgba(76, 227, 255, 0.65);
-  transition: height 0.08s ease;
+.conduit-secondary-dock svg {
+  height: 20px;
+  width: auto;
+  max-width: 88px;
+  color: rgba(220, 232, 248, 0.56);
 }
 
-.conduit-comms-text {
-  font-size: clamp(12.5px, 1.08vw, 14.5px);
-  line-height: 1.38;
-  color: #edf8ff;
-  font-weight: 500;
-  letter-spacing: 0.015em;
+.conduit-reload-hint {
+  font-family: 'Consolas', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--hud-ammo-low);
+  text-shadow: 0 1px 4px #000;
+  animation: conduitBlink 0.8s ease-in-out infinite;
 }
 
-/* ---------- CENTER: Crosshair, Deadzone Box, Hitmarker, Damage Arcs, ASE ---------- */
+/* ---------- CENTER: CoD/Conduit Reticle, Hitmarker, Damage Arcs, ASE, Chevrons ---------- */
 
-.conduit-deadzone-box {
+.conduit-center-anchor {
   position: absolute;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  border: 1px dashed rgba(82, 218, 255, 0.28);
-  box-shadow: inset 0 0 18px rgba(48, 190, 255, 0.05);
-  border-radius: 6px;
-  z-index: 4;
+  z-index: 7;
   pointer-events: none;
-  display: none;
-}
-
-.conduit-deadzone-box.visible {
-  display: block;
-}
-
-.conduit-deadzone-tag {
-  position: absolute;
-  top: -16px;
-  right: 4px;
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  color: rgba(96, 218, 255, 0.62);
-}
-
-.conduit-reticle-anchor {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 8;
-  pointer-events: none;
-  will-change: left, top;
 }
 
 .conduit-crosshair {
@@ -784,75 +1236,66 @@ export const CONDUIT_UI_CSS = `
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: opacity 0.08s linear;
 }
 
 .conduit-ch-ring {
   position: absolute;
-  width: 26px;
-  height: 26px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  border: 1.5px solid rgba(235, 248, 255, 0.72);
-  box-shadow: 0 0 4px rgba(0, 0, 0, 0.75);
-  transition: width 0.05s linear, height 0.05s linear, border-color 0.12s ease;
-}
-
-.conduit-ch-dot {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 0 4px rgba(0, 0, 0, 0.9), 0 0 6px rgba(120, 232, 255, 0.7);
+  border: 1.5px solid rgba(242, 248, 255, 0.82);
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.85);
 }
 
 .conduit-ch-tick {
   position: absolute;
-  background: rgba(242, 250, 255, 0.92);
-  box-shadow: 0 0 3px rgba(0, 0, 0, 0.85);
+  background: rgba(248, 252, 255, 0.94);
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
 }
 
-.conduit-ch-tick.top { width: 2px; height: 9px; top: 50%; left: 50%; margin-left: -1px; }
-.conduit-ch-tick.bottom { width: 2px; height: 9px; top: 50%; left: 50%; margin-left: -1px; }
-.conduit-ch-tick.left { width: 9px; height: 2px; top: 50%; left: 50%; margin-top: -1px; }
-.conduit-ch-tick.right { width: 9px; height: 2px; top: 50%; left: 50%; margin-top: -1px; }
+.conduit-ch-tick.top { width: 1.5px; height: 7px; top: 50%; left: 50%; margin-left: -0.75px; }
+.conduit-ch-tick.bottom { width: 1.5px; height: 7px; top: 50%; left: 50%; margin-left: -0.75px; }
+.conduit-ch-tick.left { width: 7px; height: 1.5px; top: 50%; left: 50%; margin-top: -0.75px; }
+.conduit-ch-tick.right { width: 7px; height: 1.5px; top: 50%; left: 50%; margin-top: -0.75px; }
 
 /* Hitmarker X */
 .conduit-hitmarker {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 34px;
-  height: 34px;
-  transform: translate(-50%, -50%) scale(0.8);
+  width: 30px;
+  height: 30px;
+  transform: translate(-50%, -50%) scale(0.82);
   opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.08s ease, transform 0.08s ease;
+  transition: opacity 0.07s ease, transform 0.07s ease;
 }
 
 .conduit-hitmarker.active {
   opacity: 1;
-  transform: translate(-50%, -50%) scale(1.05);
+  transform: translate(-50%, -50%) scale(1.0);
 }
 
 .conduit-hitmarker.headshot {
-  transform: translate(-50%, -50%) scale(1.25);
+  transform: translate(-50%, -50%) scale(1.22);
 }
 
-.conduit-headshot-label {
+.conduit-headshot-tag {
   position: absolute;
   left: 50%;
-  top: calc(50% + 26px);
+  top: calc(50% + 22px);
   transform: translateX(-50%);
   font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.18em;
-  color: #ffcf4d;
-  text-shadow: 0 0 10px rgba(255, 72, 48, 0.9), 0 1px 3px #000;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #FFD65C;
+  text-shadow: 0 1px 4px #000;
   opacity: 0;
   white-space: nowrap;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.12s ease;
 }
 
-.conduit-headshot-label.active {
+.conduit-headshot-tag.active {
   opacity: 1;
 }
 
@@ -861,31 +1304,48 @@ export const CONDUIT_UI_CSS = `
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 240px;
-  height: 240px;
+  width: 220px;
+  height: 220px;
   transform: translate(-50%, -50%);
-  z-index: 7;
+  z-index: 6;
   pointer-events: none;
 }
 
 .conduit-damage-arc {
   position: absolute;
   inset: 0;
-  pointer-events: none;
 }
 
-/* ASE Lock-On Box & Progress Reticle */
+/* Off-screen Amber Objective Chevrons (ref_11, ref_12) */
+.conduit-edge-chevron {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 28px;
+  font-weight: 300;
+  color: var(--hud-chevron-amber);
+  text-shadow: 0 0 8px rgba(216, 138, 64, 0.7), 0 1px 4px #000;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.conduit-edge-chevron.left { left: 26px; }
+.conduit-edge-chevron.right { right: 26px; }
+.conduit-edge-chevron.visible { opacity: 0.92; }
+
+/* ASE Center Scan Reticle */
 .conduit-ase-reticle {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 156px;
-  height: 156px;
+  width: 148px;
+  height: 148px;
   transform: translate(-50%, -50%);
   display: none;
   align-items: center;
   justify-content: center;
-  flex-direction: column;
   pointer-events: none;
 }
 
@@ -893,87 +1353,33 @@ export const CONDUIT_UI_CSS = `
   display: flex;
 }
 
-.conduit-ase-lockbox {
-  position: absolute;
-  inset: 14px;
-  border: 1.5px solid rgba(64, 236, 255, 0.45);
-  box-shadow: 0 0 18px rgba(48, 224, 255, 0.25), inset 0 0 18px rgba(48, 224, 255, 0.12);
-  transition: inset 0.16s ease, border-color 0.16s ease;
-}
-
-.conduit-ase-reticle.locked .conduit-ase-lockbox {
-  inset: 4px;
-  border-color: rgba(98, 250, 255, 0.95);
-  box-shadow: 0 0 24px rgba(64, 240, 255, 0.5), inset 0 0 20px rgba(64, 240, 255, 0.22);
-}
-
-.conduit-ase-svg {
-  width: 122px;
-  height: 122px;
-  filter: drop-shadow(0 0 8px rgba(64, 232, 255, 0.65));
-}
-
-.conduit-ase-spin {
-  transform-origin: 60px 60px;
-  animation: conduitAseSpin 7s linear infinite;
-}
-
-@keyframes conduitAseSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
 .conduit-ase-label {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 4px);
   left: 50%;
   transform: translateX(-50%);
-  padding: 3px 10px;
-  background: rgba(5, 18, 32, 0.88);
-  border: 1px solid rgba(72, 232, 255, 0.65);
-  font-family: 'Share Tech Mono', monospace;
+  padding: 2px 9px;
+  background: rgba(8, 14, 24, 0.85);
+  border: 1px solid rgba(114, 180, 255, 0.65);
+  font-family: 'Consolas', monospace;
   font-size: 11px;
-  color: #82f3ff;
   letter-spacing: 0.1em;
+  color: #D4ECFF;
   white-space: nowrap;
   text-transform: uppercase;
 }
 
-.conduit-ase-banner {
-  position: absolute;
-  bottom: clamp(112px, 14vh, 148px);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 4px 14px;
-  background: rgba(6, 24, 40, 0.82);
-  border: 1px solid rgba(74, 234, 255, 0.55);
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  color: #6ef0ff;
-  z-index: 6;
-  display: none;
-}
-
-.conduit-hud.ase-active .conduit-ase-banner {
-  display: block;
-}
-
-/* Interact Prompt */
+/* Context Interact Prompt (bottom 18%, floating clean text) */
 .conduit-interact-prompt {
   position: absolute;
-  bottom: 24%;
+  bottom: 18%;
   left: 50%;
   transform: translateX(-50%);
-  padding: 7px 18px;
-  background: rgba(6, 18, 30, 0.88);
-  border: 1.5px solid rgba(114, 224, 255, 0.8);
-  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: #eefaff;
-  text-shadow: 0 0 8px rgba(72, 220, 255, 0.6);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #FFFFFF;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95), 0 0 10px rgba(0, 0, 0, 0.85);
   z-index: 8;
   display: none;
 }
@@ -982,440 +1388,104 @@ export const CONDUIT_UI_CSS = `
   display: block;
 }
 
-/* ============================================================================
-   MENUS: Hex Grid Backdrop, Title Screen, Briefing, Pause, Settings, End Screens
-   ============================================================================ */
+/* ---------- BOTTOM-LEFT: Compact Threat Radar (116px) ---------- */
 
-.conduit-overlay {
+.conduit-radar-wrap {
   position: absolute;
-  inset: 0;
-  pointer-events: auto;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background:
-    radial-gradient(circle at 50% 35%, rgba(14, 42, 74, 0.68) 0%, rgba(4, 10, 20, 0.88) 72%, rgba(2, 6, 14, 0.95) 100%),
-    repeating-linear-gradient(
-      30deg,
-      rgba(74, 186, 255, 0.045) 0px,
-      rgba(74, 186, 255, 0.045) 1px,
-      transparent 1px,
-      transparent 32px
-    ),
-    repeating-linear-gradient(
-      150deg,
-      rgba(74, 186, 255, 0.045) 0px,
-      rgba(74, 186, 255, 0.045) 1px,
-      transparent 1px,
-      transparent 32px
-    );
-  backdrop-filter: blur(4px);
-}
-
-.conduit-overlay.title-backdrop {
-  background:
-    linear-gradient(90deg, rgba(3, 9, 18, 0.9) 0%, rgba(4, 12, 24, 0.72) 52%, rgba(4, 12, 24, 0.35) 100%),
-    repeating-linear-gradient(
-      30deg,
-      rgba(74, 186, 255, 0.035) 0px,
-      rgba(74, 186, 255, 0.035) 1px,
-      transparent 1px,
-      transparent 34px
-    );
-  backdrop-filter: blur(2px);
-  justify-content: flex-start;
-  padding-left: clamp(32px, 6vw, 96px);
-}
-
-.conduit-panel {
-  width: min(640px, 92vw);
-  max-height: 90vh;
-  overflow-y: auto;
-  background: linear-gradient(180deg, rgba(7, 17, 30, 0.94) 0%, rgba(4, 10, 20, 0.96) 100%);
-  border: 1.5px solid rgba(114, 214, 255, 0.62);
-  border-top: 3px solid #5ee2ff;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.68), 0 0 28px rgba(34, 182, 255, 0.2);
-  padding: clamp(20px, 2.8vh, 32px) clamp(22px, 2.8vw, 36px);
-  clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 20px 100%, 0 calc(100% - 20px));
-}
-
-.conduit-panel.wide {
-  width: min(760px, 94vw);
-}
-
-.conduit-panel.victory {
-  border-top-color: #46f29b;
-}
-
-.conduit-panel.gameover {
-  border-top-color: #ff444f;
-  border-color: rgba(255, 84, 96, 0.65);
-}
-
-.conduit-title-block {
-  max-width: min(560px, 86vw);
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.conduit-eyebrow {
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 12px;
-  letter-spacing: 0.26em;
-  color: #5ee2ff;
-  text-transform: uppercase;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.conduit-eyebrow::before {
-  content: '';
-  width: 28px;
-  height: 2px;
-  background: #5ee2ff;
-  box-shadow: 0 0 8px #5ee2ff;
-}
-
-.conduit-main-title {
-  margin: 0;
-  font-size: clamp(38px, 5vw, 66px);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  line-height: 1.02;
-  color: #f2fbff;
-  text-shadow: 0 0 26px rgba(62, 206, 255, 0.55), 0 2px 6px rgba(0, 0, 0, 0.9);
-}
-
-.conduit-subtitle-bar {
-  padding: 6px 14px;
-  border-left: 3px solid #5ee2ff;
-  background: linear-gradient(90deg, rgba(36, 160, 220, 0.22) 0%, rgba(36, 160, 220, 0) 100%);
-  font-size: clamp(13px, 1.3vw, 17px);
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: #bcecff;
-}
-
-.conduit-menu-desc {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: rgba(206, 232, 248, 0.86);
-  max-width: 490px;
-}
-
-.conduit-btn-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: min(320px, 100%);
-  margin-top: 4px;
-}
-
-.conduit-btn-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 18px;
-}
-
-.conduit-btn {
-  appearance: none;
-  cursor: pointer;
-  pointer-events: auto;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  padding: 12px 22px;
-  color: #e8f7ff;
-  background: linear-gradient(90deg, rgba(14, 42, 68, 0.88) 0%, rgba(8, 22, 38, 0.92) 100%);
-  border: 1.5px solid rgba(112, 214, 255, 0.52);
-  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
-  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.conduit-btn:hover,
-.conduit-btn:focus-visible {
-  outline: none;
-  background: linear-gradient(90deg, rgba(32, 128, 188, 0.85) 0%, rgba(16, 62, 102, 0.92) 100%);
-  border-color: #82efff;
-  box-shadow: 0 0 18px rgba(68, 220, 255, 0.35);
-  transform: translateX(3px);
-}
-
-.conduit-btn.primary {
-  background: linear-gradient(90deg, rgba(24, 152, 218, 0.92) 0%, rgba(16, 94, 152, 0.95) 100%);
-  border-color: #9af4ff;
-  color: #ffffff;
-  box-shadow: 0 0 22px rgba(48, 206, 255, 0.32);
-}
-
-.conduit-btn.primary:hover {
-  background: linear-gradient(90deg, rgba(42, 186, 252, 0.96) 0%, rgba(22, 124, 194, 0.98) 100%);
-  box-shadow: 0 0 28px rgba(72, 232, 255, 0.55);
-}
-
-.conduit-btn.danger {
-  border-color: rgba(255, 92, 104, 0.62);
-}
-
-.conduit-btn.danger:hover {
-  background: linear-gradient(90deg, rgba(188, 34, 46, 0.85) 0%, rgba(112, 18, 26, 0.92) 100%);
-  border-color: #ff8e96;
-  box-shadow: 0 0 18px rgba(255, 72, 84, 0.4);
-}
-
-.conduit-btn.compact {
-  padding: 9px 16px;
-  font-size: 12.5px;
-  justify-content: center;
-  text-align: center;
-}
-
-.conduit-controls-strip {
-  position: absolute;
-  bottom: 20px;
-  left: clamp(32px, 6vw, 96px);
-  right: 32px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 11px;
-  color: rgba(166, 220, 248, 0.8);
-}
-
-.conduit-controls-strip span b {
-  color: #6ee9ff;
-  font-weight: 700;
-}
-
-/* ---------- Panel Headers, Stats Grid & Briefing ---------- */
-
-.conduit-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid rgba(102, 204, 255, 0.28);
-  padding-bottom: 12px;
-  margin-bottom: 16px;
-}
-
-.conduit-panel-title {
-  margin: 0;
-  font-size: clamp(20px, 2.2vw, 28px);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #eefaff;
-}
-
-.conduit-panel-tag {
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 11px;
-  color: #5ee2ff;
-  letter-spacing: 0.12em;
-}
-
-.conduit-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin: 16px 0;
-}
-
-.conduit-stat-card {
-  padding: 12px 14px;
-  background: rgba(10, 26, 44, 0.72);
-  border: 1px solid rgba(102, 204, 255, 0.3);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.conduit-stat-label {
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(154, 214, 248, 0.75);
-}
-
-.conduit-stat-val {
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 22px;
-  font-weight: 700;
-  color: #f0fbff;
-}
-
-.conduit-briefing-meta {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 14px;
-  padding: 12px 14px;
-  background: rgba(10, 26, 44, 0.65);
-  border: 1px solid rgba(98, 206, 255, 0.28);
-  margin-bottom: 14px;
-  font-size: 12px;
-}
-
-.conduit-briefing-meta strong {
-  color: #6ce8ff;
-  letter-spacing: 0.08em;
-}
-
-.conduit-briefing-list {
-  margin: 8px 0 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #d9f1ff;
-}
-
-/* ---------- Settings Controls ---------- */
-
-.conduit-settings-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.conduit-settings-group {
-  padding: 12px 14px;
-  background: rgba(8, 22, 38, 0.65);
-  border: 1px solid rgba(98, 204, 255, 0.25);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.conduit-settings-group-title {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: #68e4ff;
-  border-bottom: 1px solid rgba(98, 204, 255, 0.2);
-  padding-bottom: 6px;
-}
-
-.conduit-setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  font-size: 13px;
-}
-
-.conduit-setting-label {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.conduit-setting-hint {
-  font-size: 11px;
-  color: rgba(162, 214, 245, 0.66);
-}
-
-.conduit-setting-control {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 210px;
-  justify-content: flex-end;
-}
-
-.conduit-slider {
-  width: 145px;
-  accent-color: #46dcff;
-  cursor: pointer;
-}
-
-.conduit-slider-val {
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 12px;
-  min-width: 44px;
-  text-align: right;
-  color: #9beeff;
-}
-
-.conduit-seg-group {
-  display: inline-flex;
-  border: 1px solid rgba(102, 208, 255, 0.45);
-  background: rgba(5, 14, 26, 0.9);
-}
-
-.conduit-seg-btn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: rgba(182, 226, 250, 0.78);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 6px 11px;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.conduit-seg-btn.active {
-  background: rgba(42, 178, 242, 0.85);
-  color: #ffffff;
-}
-
-.conduit-toggle {
-  position: relative;
-  width: 44px;
-  height: 22px;
-  appearance: none;
-  background: rgba(16, 36, 56, 0.95);
-  border: 1px solid rgba(110, 210, 255, 0.48);
-  border-radius: 12px;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.conduit-toggle::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
+  left: clamp(28px, 4.4vw, 64px);
+  bottom: clamp(22px, 4.6vh, 42px);
+  width: 116px;
+  height: 116px;
+  z-index: 6;
   border-radius: 50%;
-  background: #a4d8f2;
-  transition: transform 0.15s ease, background 0.15s ease;
+  background: radial-gradient(circle at center, rgba(10, 16, 26, 0.72) 0%, rgba(6, 10, 18, 0.86) 100%);
+  border: 1.5px solid rgba(215, 232, 250, 0.68);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
 }
 
-.conduit-toggle:checked {
-  background: rgba(32, 174, 236, 0.85);
-  border-color: #94f4ff;
+.conduit-radar-canvas {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: block;
 }
 
-.conduit-toggle:checked::after {
-  transform: translateX(22px);
-  background: #ffffff;
+/* ---------- BOTTOM-CENTER: Clean Radio Comms Subtitle Bar ---------- */
+
+.conduit-comms-wrap {
+  position: absolute;
+  bottom: clamp(22px, 4.6vh, 42px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, 50vw);
+  z-index: 7;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
 }
 
-.conduit-setting-row.dimmed {
-  opacity: 0.48;
+.conduit-comms-wrap.visible {
+  opacity: 1;
+}
+
+.conduit-comms-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: rgba(8, 12, 20, 0.86);
+  border: 1px solid rgba(114, 146, 198, 0.55);
+  border-left: 3px solid #5B82C8;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+}
+
+.conduit-comms-box.urgent {
+  border-color: rgba(245, 184, 46, 0.72);
+  border-left-color: #F5B82E;
+}
+
+.conduit-comms-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.conduit-comms-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.conduit-comms-speaker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #7AA4E8;
+}
+
+.conduit-comms-waveform {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+}
+
+.conduit-wave-bar {
+  width: 2px;
+  height: 3px;
+  background: #6B97E0;
+  transition: height 0.08s ease;
+}
+
+.conduit-comms-text {
+  font-size: 13px;
+  line-height: 1.35;
+  color: #F0F6FF;
 }
 `;
 

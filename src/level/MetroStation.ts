@@ -6,12 +6,16 @@ import {
 } from '../assets';
 import { MetroExitDef } from '../core/types';
 import {
+  addWallTrimRun,
   createArchBox,
   createBacklitAdKiosk,
+  createConcreteBollard,
   createOverheadSign,
+  createTrashReceptacle,
   getOrCreateCustomSignMaterial,
   LevelBuildContext,
   placeExplosiveCanister,
+  placeManifestProp,
 } from './LevelHelpers';
 import { getAirportCustomSignMaterials } from './TerminalHall';
 
@@ -24,13 +28,12 @@ export interface MetroStationResult {
 /**
  * Builds Zone 6 (`metro_station`: Underground D.C. Metro Station & Train Car Finale,
  * Z: 156 to 204, X: -11 to +11.5, platform floor Y = -7.0):
- * - Signature Harry Weese brutalist waffle-coffered arched concrete barrel vault (Mission 01 ref!)
- * - Terracotta/brown hexagonal quarry tile platform (X: -10.5..+3.7) with grey granite safety edge
- *   studded with glowing flush amber edge warning lights
- * - Iconic black rectangular D.C. Metro Pylons (`Red Line / Airport Station`)
- * - Recessed twin-rail subway track bed (X: +3.7..+11.5, Y = -8.2) & glowing dark subway tunnel bores
- * - Interactive walk-in D.C. Metro Train Car (`createMetroTrainCar`) flush with platform edge at
- *   `(5.35, -7.2, 182.0)` with seamless threshold plate & animated sliding doors!
+ * - Signature Harry Weese brutalist waffle-coffered arched concrete barrel vault (longitudinal + transverse ribs!)
+ * - Terracotta/brown platform floor (X: -10.5..+3.7) with granite safety curb & glowing flush amber edge lights
+ * - Wall trim, industrial cable conduits, glowing subway tunnel signal lights & stainless trash bins
+ * - Iconic black rectangular D.C. Metro Pylons (`Red Line / Reagan National Airport`)
+ * - Real Poly Haven GLB tactical crates, suitcase & fire extinguisher props grounding platform cover
+ * - Interactive walk-in D.C. Metro Train Car (`createMetroTrainCar`) flush with platform edge at `(5.35, -7.2, 182.0)`!
  */
 export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
   const root = new TransformNode('zone_metro_station', ctx.scene);
@@ -57,34 +60,57 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     position: { x: platCenterX, y: floorY - 0.6, z: zMid },
     materialId: 'metro_platform_floor',
     surfaceType: 'tile',
-    tileSize: 2.4,
+    tileSize: 2.2,
     parent: root,
   });
 
-  // Granite platform safety curb along X = +3.35
+  // Granite platform safety curb + yellow tactile caution strip along X = +3.35
   createArchBox(ctx, {
     name: 'metro_granite_curb',
-    width: 0.7,
+    width: 0.72,
     height: 0.04,
     depth,
-    position: { x: 3.35, y: floorY + 0.01, z: zMid },
+    position: { x: 3.34, y: floorY + 0.01, z: zMid },
     materialId: 'airport_concrete_wall',
     surfaceType: 'concrete',
     tileSize: 2.0,
     collision: false,
     parent: root,
   });
+  createArchBox(ctx, {
+    name: 'metro_tactile_strip',
+    width: 0.22,
+    height: 0.045,
+    depth,
+    position: { x: 2.86, y: floorY + 0.012, z: zMid },
+    materialId: 'caution_stripes',
+    surfaceType: 'tile',
+    tileSize: 1.5,
+    collision: false,
+    pickable: false,
+    parent: root,
+  });
 
-  // Flush-mounted glowing circular amber warning lights along platform edge (frame 23b!)
+  // Flush-mounted glowing circular amber warning lights along platform edge
   const edgeLightMat = ctx.assets.getOrCreatePBR('metro_edge_amber_mat', (m) => {
     m.albedoColor = new Color3(1.0, 0.84, 0.45);
     m.emissiveColor = new Color3(1.0, 0.78, 0.35);
-    m.emissiveIntensity = 2.4;
+    m.emissiveIntensity = 2.6;
   });
   for (let z = 158; z <= 202; z += 3.0) {
-    const disc = MeshBuilder.CreateDisc(`metro_edge_light_${z}`, { radius: 0.14, tessellation: 10 }, ctx.scene);
+    const ring = MeshBuilder.CreateCylinder(
+      `metro_edge_bezel_${z}`,
+      { diameter: 0.34, height: 0.03, tessellation: 12 },
+      ctx.scene
+    );
+    ring.parent = root;
+    ring.position.set(3.25, floorY + 0.02, z);
+    ring.material = ctx.materials.getMaterial('dark_gunmetal');
+    ring.isPickable = false;
+
+    const disc = MeshBuilder.CreateDisc(`metro_edge_light_${z}`, { radius: 0.13, tessellation: 10 }, ctx.scene);
     disc.parent = root;
-    disc.position.set(3.25, floorY + 0.035, z);
+    disc.position.set(3.25, floorY + 0.038, z);
     disc.rotation.x = Math.PI / 2;
     disc.material = edgeLightMat;
     disc.isPickable = false;
@@ -105,7 +131,22 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     parent: root,
   });
 
-  // Steel train rails along track bed (X = 4.65 & 6.05 under the train car, plus far track X = 8.4 & 9.8)
+  // Concrete railroad crossties along track bed for realistic subway detail
+  for (let zTie = 156; zTie <= 206; zTie += 1.6) {
+    createArchBox(ctx, {
+      name: `metro_tie_${zTie}`,
+      width: 2.2,
+      height: 0.08,
+      depth: 0.24,
+      position: { x: 5.35, y: floorY - 1.18, z: zTie },
+      materialId: 'airport_concrete_wall',
+      surfaceType: 'concrete',
+      collision: false,
+      pickable: false,
+      parent: root,
+    });
+  }
+
   for (const rx of [4.65, 6.05, 8.4, 9.8]) {
     createArchBox(ctx, {
       name: `metro_rail_${rx}`,
@@ -121,7 +162,6 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
   }
 
   // Invisible safety rail along exposed platform edge north & south of the train boarding doorway
-  // so player can step straight into the train car (Z: 180.6..183.4) without dropping onto tracks!
   for (const [label, zCenter, zLen] of [
     ['south', 168.3, 24.6],
     ['north', 193.7, 20.6],
@@ -140,9 +180,8 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
   }
 
   // --------------------------------------------------------------------------
-  // 3. Brutalist Coffered Concrete Arched Barrel Vault (Iconic D.C. Metro!)
+  // 3. Brutalist Waffle-Coffered Concrete Arched Barrel Vault (Iconic D.C. Metro!)
   // --------------------------------------------------------------------------
-  // West & East perimeter walls
   createArchBox(ctx, {
     name: 'metro_wall_west',
     width: 0.8,
@@ -151,9 +190,23 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     position: { x: -10.9, y: floorY + 4.8, z: zMid },
     materialId: 'airport_concrete_wall',
     surfaceType: 'concrete',
-    tileSize: 3.4,
+    tileSize: 3.2,
     parent: root,
   });
+  addWallTrimRun(ctx, {
+    name: 'metro_west_trim',
+    axis: 'z',
+    wallFaceCoord: -10.5,
+    inwardSign: 1,
+    spanStart: 156.5,
+    spanEnd: 203.5,
+    floorY,
+    ceilingY: floorY + 3.4,
+    useWoodWainscot: false,
+    includeCableTray: true,
+    parent: root,
+  });
+
   createArchBox(ctx, {
     name: 'metro_wall_east',
     width: 0.8,
@@ -162,21 +215,21 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     position: { x: 11.8, y: floorY + 4.8, z: zMid },
     materialId: 'airport_concrete_wall',
     surfaceType: 'concrete',
-    tileSize: 3.4,
+    tileSize: 3.2,
     parent: root,
   });
 
   // Parapet indirect warm uplighting coves along West & East walls
   const coveMat = ctx.assets.getOrCreatePBR('metro_cove_uplight_mat', (m) => {
     m.albedoColor = new Color3(1.0, 0.88, 0.68);
-    m.emissiveColor = new Color3(1.0, 0.8, 0.5);
-    m.emissiveIntensity = 1.9;
+    m.emissiveColor = new Color3(1.0, 0.78, 0.45);
+    m.emissiveIntensity = 2.2;
   });
   for (const xCove of [-10.1, 11.0]) {
     createArchBox(ctx, {
       name: `metro_parapet_cove_${xCove}`,
-      width: 0.85,
-      height: 0.35,
+      width: 0.88,
+      height: 0.42,
       depth,
       position: { x: xCove, y: floorY + 3.4, z: zMid },
       materialId: 'airport_concrete_dark',
@@ -186,10 +239,10 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     });
     createArchBox(ctx, {
       name: `metro_cove_glow_${xCove}`,
-      width: 0.45,
+      width: 0.46,
       height: 0.08,
       depth: depth - 2.0,
-      position: { x: xCove, y: floorY + 3.62, z: zMid },
+      position: { x: xCove, y: floorY + 3.65, z: zMid },
       material: coveMat,
       surfaceType: 'glass',
       collision: false,
@@ -198,7 +251,7 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     });
   }
 
-  // Faceted Arched Concrete Barrel Vault Panels + Transverse Coffer Ribs (Y peak = +2.8m)
+  // Faceted Arched Concrete Barrel Vault Panels + Intersecting Longitudinal & Transverse Coffer Ribs!
   const archSegments = [
     { x: -7.8, y: floorY + 7.6, rotZ: -0.58, w: 6.2 },
     { x: -3.2, y: floorY + 9.4, rotZ: -0.22, w: 6.2 },
@@ -215,21 +268,35 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
       rotation: { x: 0, y: 0, z: seg.rotZ },
       materialId: 'airport_concrete_wall',
       surfaceType: 'concrete',
-      tileSize: 3.5,
+      tileSize: 3.4,
       collision: false,
+      parent: root,
+    });
+    // Longitudinal coffer spine beam dividing each vault segment into true deep waffle coffers
+    createArchBox(ctx, {
+      name: `metro_vault_spine_${idx}`,
+      width: 0.56,
+      height: 0.7,
+      depth: depth + 0.6,
+      position: { x: seg.x, y: seg.y - 0.36, z: zMid },
+      rotation: { x: 0, y: 0, z: seg.rotZ },
+      materialId: 'airport_concrete_dark',
+      surfaceType: 'concrete',
+      collision: false,
+      pickable: false,
       parent: root,
     });
   });
 
-  // Coffer concrete ribs every 6m along the barrel vault (classic Union Station brutalism!)
-  for (let z = 158; z <= 202; z += 6) {
+  // Transverse brutalist coffer concrete ribs every 5m along the barrel vault
+  for (let z = 158; z <= 203; z += 5) {
     archSegments.forEach((seg, idx) => {
       createArchBox(ctx, {
         name: `metro_coffer_rib_${z}_${idx}`,
         width: seg.w,
-        height: 0.65,
-        depth: 0.55,
-        position: { x: seg.x, y: seg.y - 0.35, z },
+        height: 0.72,
+        depth: 0.56,
+        position: { x: seg.x, y: seg.y - 0.38, z },
         rotation: { x: 0, y: 0, z: seg.rotZ },
         materialId: 'airport_concrete_dark',
         surfaceType: 'concrete',
@@ -239,8 +306,7 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     });
   }
 
-  // South End Bulkhead at Z = 156: funnels players from Escalator Bottom Landing cleanly onto
-  // the platform (X: -6.5..+3.4 = 9.9m wide!) while sealing off the recessed track pit (X: +3.4..+6.8)
+  // South End Bulkhead at Z = 156: funnels players cleanly onto platform while sealing track pit
   createArchBox(ctx, {
     name: 'metro_south_wing_west',
     width: 4.5,
@@ -286,7 +352,7 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     parent: root,
   });
 
-  // North End Bulkhead at Z = 204 (platform end wall + recessed dark subway tunnel portal over tracks)
+  // North End Bulkhead at Z = 204 + recessed dark subway bore with glowing red track signal light
   createArchBox(ctx, {
     name: 'metro_north_platform_wall',
     width: 15.0,
@@ -298,7 +364,6 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     tileSize: 3.4,
     parent: root,
   });
-  // Dark subway bore backdrop beyond tracks at Z = 212
   createArchBox(ctx, {
     name: 'metro_north_tunnel_end',
     width: 9.0,
@@ -319,9 +384,19 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     surfaceType: 'concrete',
     parent: root,
   });
+  const signalRedMat = ctx.assets.getOrCreatePBR('metro_signal_red_mat', (m) => {
+    m.albedoColor = new Color3(1.0, 0.14, 0.1);
+    m.emissiveColor = new Color3(1.0, 0.12, 0.1);
+    m.emissiveIntensity = 3.5;
+  });
+  const tunnelSignal = MeshBuilder.CreateSphere('metro_tunnel_signal', { diameter: 0.36, segments: 10 }, ctx.scene);
+  tunnelSignal.parent = root;
+  tunnelSignal.position.set(10.8, floorY + 3.2, zEnd + 3.2);
+  tunnelSignal.material = signalRedMat;
+  tunnelSignal.isPickable = false;
 
   // --------------------------------------------------------------------------
-  // 4. Iconic Black D.C. Metro Pylons, Ad Kiosks, Benches & Explosive Canisters
+  // 4. Iconic Black D.C. Metro Pylons, Ad Kiosks, Benches, GLB Props & Canisters
   // --------------------------------------------------------------------------
   const pylonSignMat = getOrCreateCustomSignMaterial(
     ctx,
@@ -331,12 +406,10 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     (c, w, h) => {
       c.fillStyle = '#121518';
       c.fillRect(0, 0, w, h);
-      // Signature D.C. Metro white M emblem
       c.fillStyle = '#f2f4f7';
       c.font = 'bold 92px sans-serif';
       c.textAlign = 'center';
       c.fillText('M', w / 2, 108);
-      // Red Line indicator circle
       c.beginPath();
       c.arc(w / 2, 182, 34, 0, Math.PI * 2);
       c.fillStyle = '#d92020';
@@ -355,6 +428,17 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
 
   for (const [idx, zPylon] of [174.0, 193.0].entries()) {
     const pylonX = -3.0;
+    createArchBox(ctx, {
+      name: `metro_pylon_plinth_${idx}`,
+      width: 1.32,
+      height: 0.24,
+      depth: 1.02,
+      position: { x: pylonX, y: floorY + 0.12, z: zPylon },
+      materialId: 'chrome_steel',
+      surfaceType: 'metal',
+      collision: false,
+      parent: root,
+    });
     createArchBox(ctx, {
       name: `metro_pylon_${idx}`,
       width: 1.15,
@@ -378,7 +462,6 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
       sign.material = pylonSignMat;
       sign.isPickable = false;
     }
-    // Top warm glowing beacon cap on Metro Pylon (matching frame 23b!)
     createArchBox(ctx, {
       name: `metro_pylon_cap_${idx}`,
       width: 1.05,
@@ -393,7 +476,7 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     });
   }
 
-  // Platform Ad Kiosks & Seating Benches (tactical combat cover!)
+  // Platform Ad Kiosks & Seating Benches
   createBacklitAdKiosk(ctx, {
     name: 'metro_kiosk_1',
     position: { x: -6.6, y: floorY, z: 182.5 },
@@ -409,7 +492,7 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     parent: root,
   });
 
-  // Low concrete utility cover boxes near platform center (matching Mission 01 cover!)
+  // Low concrete utility cover box + Poly Haven GLB tactical crate & luggage dressing
   createArchBox(ctx, {
     name: 'metro_cover_box_1',
     width: 1.8,
@@ -421,6 +504,38 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     castShadow: true,
     parent: root,
   });
+  placeManifestProp(ctx, {
+    modelKey: 'tactical_crate',
+    name: 'metro_glb_crate_1',
+    position: { x: 0.3, y: floorY + 1.05, z: 176.6 },
+    rotationY: 0.25,
+    surfaceType: 'metal',
+    castShadow: true,
+    parent: root,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'luggage_suitcase',
+    name: 'metro_glb_suitcase_1',
+    position: { x: -4.2, y: floorY, z: 168.8 },
+    rotationY: 0.55,
+    surfaceType: 'carpet',
+    colliderSize: { x: 0.9, y: 0.55, z: 0.4 },
+    castShadow: true,
+    parent: root,
+  });
+  placeManifestProp(ctx, {
+    modelKey: 'fire_extinguisher',
+    name: 'metro_glb_extinguisher_1',
+    position: { x: -3.85, y: floorY, z: 174.0 },
+    rotationY: -Math.PI / 2,
+    surfaceType: 'metal',
+    castShadow: true,
+    parent: root,
+  });
+
+  createTrashReceptacle(ctx, 'metro_trash_1', { x: -9.6, y: floorY, z: 172.5 }, root);
+  createTrashReceptacle(ctx, 'metro_trash_2', { x: -9.6, y: floorY, z: 189.0 }, root);
+  createConcreteBollard(ctx, 'metro_bollard_1', { x: 2.2, y: floorY, z: 163.5 }, root);
 
   for (const [idx, zBench] of [167.0, 179.0, 195.0].entries()) {
     const bench = createConcourseBench(
@@ -436,7 +551,6 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     ctx.disposables.push(() => bench.dispose());
   }
 
-  // Overhead Metro Platform Directional Sign
   createOverheadSign(ctx, {
     name: 'metro_platform_sign',
     position: { x: -2.5, y: floorY + 4.2, z: 162.0 },
@@ -454,8 +568,6 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
   // --------------------------------------------------------------------------
   // 5. Waiting Walk-In D.C. Metro Train Car (Finale Objective!)
   // --------------------------------------------------------------------------
-  // Train interior floor sits at local Y = +0.20, doorway on -X side at local X = -1.60.
-  // Placed at (5.35, -7.2, 182.0) -> interior floor top is EXACTLY Y = -7.0 (100% flush with platform!).
   const trainHandle = createMetroTrainCar(
     ctx.scene,
     ctx.assets,
@@ -468,7 +580,6 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
   ctx.collisionMeshes.push(...trainHandle.collisionMeshes);
   ctx.disposables.push(() => trainHandle.dispose());
 
-  // Flush metallic boarding threshold bridging the tiny 5cm gap between platform (X=3.7) & train doorway (X=3.75)
   createArchBox(ctx, {
     name: 'metro_train_threshold_plate',
     width: 0.6,
@@ -481,7 +592,6 @@ export function buildMetroStation(ctx: LevelBuildContext): MetroStationResult {
     parent: root,
   });
 
-  // Second stationary background Metro car coupled ahead in the tunnel for scale!
   const leadCar = createMetroTrainCar(
     ctx.scene,
     ctx.assets,

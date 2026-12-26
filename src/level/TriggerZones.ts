@@ -57,7 +57,7 @@ export function buildLevelMetadata(): LevelMetadataBundle {
     },
     {
       id: 'main_concourse',
-      name: 'Reagan National — Grand Concourse',
+      name: 'Reagan National | Grand Concourse',
       min: { x: -19.5, y: -0.5, z: 64.0 },
       max: { x: 19.5, y: 15.5, z: 122.0 },
       ambientColor: '#2E3944',
@@ -210,7 +210,7 @@ export function buildLevelMetadata(): LevelMetadataBundle {
       waveId: 'wave_2',
     },
 
-    // Wave 3A: Main Grand Concourse — Ground Assault + Elevated Balcony Snipers
+    // Wave 3A: Main Grand Concourse: Ground Assault + Elevated Balcony Snipers
     {
       id: 'spawn_conc_sniper_w',
       position: { x: -14.8, y: 5.2, z: 86.0 },
@@ -512,7 +512,7 @@ export function buildLevelMetadata(): LevelMetadataBundle {
   ];
 
   // --------------------------------------------------------------------------
-  // Pickups (Health, Ammo, Grenades, Weapons — Pickups.ts handles visuals/collection)
+  // Pickups (Health, Ammo, Grenades, Weapons: Pickups.ts handles visuals/collection)
   // --------------------------------------------------------------------------
   const pickups: PickupSpawn[] = [
     // Arrival Lobby
@@ -553,7 +553,7 @@ export function buildLevelMetadata(): LevelMetadataBundle {
   const aseTargets: AseScanTarget[] = [
     {
       id: 'ase_disk_1',
-      label: 'Trust Data Disk — Airport Manifest',
+      label: 'Trust Data Disk: Airport Manifest',
       kind: 'trust_disk',
       position: { x: -6.8, y: 0.4, z: 2.5 },
       zoneId: 'briefing_room',
@@ -574,7 +574,7 @@ export function buildLevelMetadata(): LevelMetadataBundle {
     },
     {
       id: 'ase_disk_2',
-      label: 'Trust Data Disk — Prometheus Intercept',
+      label: 'Trust Data Disk: Prometheus Intercept',
       kind: 'trust_disk',
       position: { x: -16.8, y: 0.4, z: 95.0 },
       zoneId: 'main_concourse',
@@ -595,7 +595,7 @@ export function buildLevelMetadata(): LevelMetadataBundle {
     },
     {
       id: 'ase_disk_3',
-      label: 'Trust Data Disk — Red Line Cipher',
+      label: 'Trust Data Disk: Red Line Cipher',
       kind: 'trust_disk',
       position: { x: -7.6, y: -6.6, z: 196.0 },
       zoneId: 'metro_station',

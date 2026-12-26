@@ -1,6 +1,7 @@
 import {
   Color3,
   Color4,
+  ColorCurves,
   DefaultRenderingPipeline,
   Engine,
   HemisphericLight,
@@ -8,6 +9,7 @@ import {
   MeshBuilder,
   PointLight,
   Scene,
+  SSAO2RenderingPipeline,
   TransformNode,
   UniversalCamera,
   Vector3,
@@ -31,6 +33,7 @@ import {
   GamePhase,
   GameState,
   HudSnapshot,
+  IUISubsystem,
   RadarBlip,
   SettingsConfig,
   vec3,
@@ -53,6 +56,7 @@ export class GameEngine {
   public readonly assets: AssetRegistry;
   public readonly state: GameState;
 
+  private ssaoPipeline: SSAO2RenderingPipeline | null = null;
   private modules: EngineModules = {};
   private stubRoot: TransformNode | null = null;
   private menuCameraTime = 0;
@@ -77,6 +81,8 @@ export class GameEngine {
       antialias: true,
       powerPreference: 'high-performance',
     });
+    // Avoid KHR_parallel_shader_compile race when transient VFX/enemy materials dispose mid-compile
+    this.engine.getCaps().parallelShaderCompile = undefined;
     this.engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 2));
 
     this.scene = new Scene(this.engine);
@@ -85,16 +91,20 @@ export class GameEngine {
     this.scene.collisionsEnabled = true;
     this.scene.gravity = new Vector3(0, -18, 0);
 
-    // Subtle Quantum3 airport depth fog
+    // Subtle atmospheric depth fog
     this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogDensity = 0.0065;
-    this.scene.fogColor = new Color3(0.04, 0.065, 0.1);
+    this.scene.fogDensity = 0.0062;
+    this.scene.fogColor = new Color3(0.05, 0.075, 0.11);
 
     // Clear depth (not stencil) for renderingGroupId 1 (FPS viewmodels) and 2 (ASE X-ray beacons)
     this.scene.setRenderingAutoClearDepthStencil(1, true, true, false);
     this.scene.setRenderingAutoClearDepthStencil(2, true, true, false);
 
     this.assets = new AssetRegistry(this.scene);
+
+    // Immediate procedural sunset/steel-blue IBL fallback (upgraded automatically if manifest loads .env/.hdr)
+    this.scene.environmentTexture = this.assets.createFallbackEnvironmentTexture();
+    this.scene.environmentIntensity = 0.85;
 
     // Player FPS Camera
     this.camera = new UniversalCamera('playerCamera', new Vector3(0, 1.72, -4.5), this.scene);
@@ -104,7 +114,7 @@ export class GameEngine {
     this.camera.inputs.clear(); // Controlled by PlayerController / AimSystem
     this.scene.activeCamera = this.camera;
 
-    // Quantum3 Post-Processing Pipeline (Bloom, FXAA, ACES Tone Mapping, Vignette, Chromatic Aberration)
+    // AAA Console Post-Processing Pipeline (ACES Filmic, Color Grading, Restrained Bloom, Sharpen, FXAA, Vignette)
     this.pipeline = new DefaultRenderingPipeline(
       'quantum3Pipeline',
       true,
@@ -112,6 +122,7 @@ export class GameEngine {
       [this.camera]
     );
     this.configurePipeline(this.state.settings);
+    this.configureSSAO(this.state.settings);
 
     // Bind core events & DOM listeners
     this.onResizeBound = () => this.engine.resize();
@@ -132,24 +143,56 @@ export class GameEngine {
   }
 
   // --------------------------------------------------------------------------
-  // Full Mission Bootstrap (Wires all real subsystems cleanly)
+  // Full Mission Bootstrap (Async GLB/PBR/IBL Preload + All Subsystems)
   // --------------------------------------------------------------------------
 
-  public loadFullMission(): void {
-    // 1. Level architecture, PBR materials, lighting, triggers, doors, canisters, Metro train
+  public async loadFullMission(): Promise<void> {
+    // 1. Mount UI immediately so the Conduit Loading Screen shows real preload progress
+    const ui: IUISubsystem = new UIManager({
+      uiRoot: this.uiRoot,
+      eventBus: this.eventBus,
+      initialSettings: this.state.settings,
+      onUpdateSettings: (partial) => this.updateSettings(partial),
+      onReturnToMenu: () => this.setPhase('menu'),
+    });
+
+    this.modules.ui = ui;
+    this.state.phase = 'loading';
+    ui.setGameState?.(this.state);
+    ui.setLoadingProgress?.(0.02, 'Connecting to Trust Tactical Network');
+
+    // 2. Preload external GLB models, photographic PBR texture sets, and IBL environment map
+    await this.assets.preloadFromManifest('/models/manifest.json', (progress, label) => {
+      ui.setLoadingProgress?.(progress, label);
+    });
+
+    // Upgrade scene IBL environment texture if manifest provided a real .env / .hdr
+    const loadedEnv = this.assets.getEnvironmentTexture();
+    if (loadedEnv) {
+      const previousEnv = this.scene.environmentTexture;
+      this.scene.environmentTexture = loadedEnv;
+      this.scene.environmentIntensity = this.assets.getEnvironmentIntensity();
+      if (previousEnv && previousEnv !== loadedEnv) {
+        previousEnv.dispose();
+      }
+    }
+
+    ui.setLoadingProgress?.(0.96, 'Constructing Reagan National Terminal');
+
+    // 3. Level architecture, photographic PBR materials, lighting, triggers, doors, canisters, Metro train
     const level = buildAirportLevel(this.scene, this.assets, this.eventBus);
 
-    // 2. Combat VFX & ASE X-ray overlay
+    // 4. Combat VFX & ASE X-ray overlay
     const vfx = new VfxManager(this.scene, this.eventBus);
 
-    // 3. Procedural Web Audio synthesizer & dynamic score
+    // 5. Procedural Web Audio synthesizer & dynamic score
     const audio = new AudioManager({
       eventBus: this.eventBus,
       initialSettings: this.state.settings,
       enableExtractedAudio: false,
     });
 
-    // 4. FPS Player controller, dual PC/Wii aiming, and health
+    // 6. FPS Player controller (CoD movement, PC Mouse + Gamepad aiming, health)
     const player = new PlayerController({
       scene: this.scene,
       camera: this.camera,
@@ -160,7 +203,7 @@ export class GameEngine {
     });
     player.setEnabled(false);
 
-    // 5. Weapons, Ballistics, Frag Grenades, and All-Seeing Eye scanner
+    // 7. Weapons, Ballistics, Frag Grenades, and All-Seeing Eye scanner
     const weapons = new WeaponManager({
       scene: this.scene,
       camera: this.camera,
@@ -172,7 +215,7 @@ export class GameEngine {
     });
     weapons.setEnabled(false);
 
-    // 6. Tactical Enemy AI (Trust Agents, Balcony Snipers, Rappel Squad)
+    // 8. Tactical Enemy AI (Rigged GLB Trust Agents, Balcony Snipers, Rappel Squad)
     const enemies = new EnemyManager({
       scene: this.scene,
       eventBus: this.eventBus,
@@ -184,7 +227,7 @@ export class GameEngine {
       getPlayerMaxHealth: () => player.getMaxHealth(),
     });
 
-    // 7. Mission Director (7-beat Reagan Airport -> Metro progression, objectives, radio, pickups)
+    // 9. Mission Director (7-beat Contagion progression, objectives, radio, pickups)
     const mission = new MissionDirector({
       scene: this.scene,
       eventBus: this.eventBus,
@@ -195,15 +238,6 @@ export class GameEngine {
       getPlayerHealth: () => player.getHealth(),
       getPlayerMaxHealth: () => player.getMaxHealth(),
       getStats: () => this.state.stats,
-    });
-
-    // 8. Conduit Visor HUD, Radar, Subtitles, Menus & Live Settings
-    const ui = new UIManager({
-      uiRoot: this.uiRoot,
-      eventBus: this.eventBus,
-      initialSettings: this.state.settings,
-      onUpdateSettings: (partial) => this.updateSettings(partial),
-      onReturnToMenu: () => this.setPhase('menu'),
     });
 
     this.registerModules({
@@ -219,15 +253,18 @@ export class GameEngine {
 
     // Place player cleanly at spawn (menu camera overrides framing until gameplay starts)
     player.teleport(level.playerSpawn.position, level.playerSpawn.rotationY);
-    // Ensure depth-clear flags stay active after all subsystems initialize
+
+    // Enforce depth-clear flags for viewmodels (group 1) and ASE beacons (group 2)
     this.scene.setRenderingAutoClearDepthStencil(1, true, true, false);
     this.scene.setRenderingAutoClearDepthStencil(2, true, true, false);
+
+    ui.setLoadingProgress?.(1, 'Mission Ready');
     this.updateMenuCamera(0);
-    this.eventBus.emit('audio:music_state', { mood: 'menu' });
+    this.setPhase('menu');
   }
 
   // --------------------------------------------------------------------------
-  // Rendering Pipeline & Settings
+  // AAA Rendering Pipeline, SSAO2 & Settings
   // --------------------------------------------------------------------------
 
   private configurePipeline(settings: SettingsConfig): void {
@@ -235,35 +272,112 @@ export class GameEngine {
     this.pipeline.samples = samplesMap[settings.graphicsQuality];
     this.pipeline.fxaaEnabled = true;
 
+    // Restrained realistic bloom so lights/visors glow without washing out the terminal
     this.pipeline.bloomEnabled = settings.bloomEnabled;
-    this.pipeline.bloomThreshold = 0.72;
-    this.pipeline.bloomWeight = settings.graphicsQuality === 'low' ? 0.2 : 0.36;
+    this.pipeline.bloomThreshold = 0.82;
+    this.pipeline.bloomWeight = settings.graphicsQuality === 'low' ? 0.16 : 0.28;
     this.pipeline.bloomKernel = settings.graphicsQuality === 'low' ? 32 : 64;
     this.pipeline.bloomScale = 0.5;
 
+    // ACES Filmic tone mapping + subtle warm-sunset / cool-shadow color grading
     this.pipeline.imageProcessingEnabled = true;
     this.pipeline.imageProcessing.toneMappingEnabled = true;
     this.pipeline.imageProcessing.toneMappingType =
       ImageProcessingConfiguration.TONEMAPPING_ACES;
-    this.pipeline.imageProcessing.exposure = 1.08;
-    this.pipeline.imageProcessing.contrast = 1.14;
+    this.pipeline.imageProcessing.exposure = 1.05;
+    this.pipeline.imageProcessing.contrast = 1.12;
 
+    const curves = this.pipeline.imageProcessing.colorCurves ?? new ColorCurves();
+    curves.highlightsHue = 32;
+    curves.highlightsSaturation = 14;
+    curves.highlightsDensity = 18;
+    curves.shadowsHue = 212;
+    curves.shadowsSaturation = 16;
+    curves.shadowsDensity = 24;
+    this.pipeline.imageProcessing.colorCurves = curves;
+    this.pipeline.imageProcessing.colorCurvesEnabled = true;
+
+    // Subtle cinematic vignette
     this.pipeline.imageProcessing.vignetteEnabled = true;
-    this.pipeline.imageProcessing.vignetteWeight = 1.5;
+    this.pipeline.imageProcessing.vignetteWeight = 1.35;
     this.pipeline.imageProcessing.vignetteStretch = 0.45;
-    this.pipeline.imageProcessing.vignetteColor = new Color4(0.01, 0.04, 0.09, 1);
+    this.pipeline.imageProcessing.vignetteColor = new Color4(0.01, 0.03, 0.07, 1);
 
-    this.pipeline.chromaticAberrationEnabled = settings.graphicsQuality !== 'low';
-    this.pipeline.chromaticAberration.aberrationAmount = 5.5;
-    this.pipeline.chromaticAberration.radialIntensity = 0.65;
+    // Crisp texture/architecture sharpen pass
+    this.pipeline.sharpenEnabled = settings.graphicsQuality !== 'low';
+    this.pipeline.sharpen.edgeAmount = 0.22;
+    this.pipeline.sharpen.colorAmount = 1.0;
+
+    // Very subtle optical chromatic aberration on high quality only
+    this.pipeline.chromaticAberrationEnabled = settings.graphicsQuality === 'high';
+    this.pipeline.chromaticAberration.aberrationAmount = 3.5;
+    this.pipeline.chromaticAberration.radialIntensity = 0.55;
 
     this.camera.fov = (settings.fov * Math.PI) / 180;
+  }
+
+  private configureSSAO(settings: SettingsConfig): void {
+    const shouldEnable =
+      settings.ssaoEnabled &&
+      settings.graphicsQuality !== 'low' &&
+      this.engine.webGLVersion >= 2 &&
+      SSAO2RenderingPipeline.IsSupported;
+
+    if (!shouldEnable) {
+      if (this.ssaoPipeline) {
+        try {
+          this.scene.postProcessRenderPipelineManager.detachCamerasFromRenderPipeline(
+            'conduitSSAO2',
+            this.camera
+          );
+          this.ssaoPipeline.dispose(false);
+        } catch {
+          // Ignore teardown errors if context is already closing
+        }
+        this.ssaoPipeline = null;
+      }
+      return;
+    }
+
+    try {
+      if (!this.ssaoPipeline) {
+        this.ssaoPipeline = new SSAO2RenderingPipeline(
+          'conduitSSAO2',
+          this.scene,
+          { ssaoRatio: 0.5, blurRatio: 1.0 },
+          [this.camera]
+        );
+      }
+
+      const isHigh = settings.graphicsQuality === 'high';
+      this.ssaoPipeline.totalStrength = 1.1;
+      this.ssaoPipeline.radius = 1.6;
+      this.ssaoPipeline.maxZ = 140;
+      this.ssaoPipeline.epsilon = 0.02;
+      this.ssaoPipeline.samples = isHigh ? 16 : 8;
+      this.ssaoPipeline.expensiveBlur = isHigh;
+      this.ssaoPipeline.bilateralSamples = 8;
+      this.ssaoPipeline.bilateralSoften = 0.8;
+      this.ssaoPipeline.bilateralTolerance = 0.8;
+    } catch {
+      // Gracefully fall back if WebGL2 MRT / PrePass is unavailable on the host GPU
+      if (this.ssaoPipeline) {
+        this.ssaoPipeline.dispose();
+        this.ssaoPipeline = null;
+      }
+    }
   }
 
   public updateSettings(partial: Partial<SettingsConfig>): void {
     const changedKeys = Object.keys(partial) as Array<keyof SettingsConfig>;
     Object.assign(this.state.settings, partial);
     this.configurePipeline(this.state.settings);
+    if (
+      changedKeys.includes('ssaoEnabled') ||
+      changedKeys.includes('graphicsQuality')
+    ) {
+      this.configureSSAO(this.state.settings);
+    }
     this.eventBus.emit('settings:changed', {
       settings: { ...this.state.settings },
       changedKeys,
@@ -505,6 +619,7 @@ export class GameEngine {
     this.lastTimestamp = performance.now();
 
     this.engine.runRenderLoop(() => {
+      if (!this.running || this.scene.isDisposed) return;
       const now = performance.now();
       const rawDt = (now - this.lastTimestamp) / 1000;
       this.lastTimestamp = now;
@@ -530,11 +645,11 @@ export class GameEngine {
     }
 
     // Scenic Reagan National Airport Main Concourse ("National Hall") vista behind Title Screen
-    const t = this.menuCameraTime * 0.14;
+    const t = this.menuCameraTime * 0.12;
     this.camera.position.set(
-      Math.sin(t) * 5.8,
-      4.4 + Math.sin(t * 0.7) * 0.35,
-      74.5 + Math.cos(t) * 2.5
+      Math.sin(t) * 5.2,
+      4.3 + Math.sin(t * 0.7) * 0.3,
+      74.5 + Math.cos(t) * 2.2
     );
     this.camera.setTarget(new Vector3(-1.0, 2.8, 102.0));
   }
@@ -577,10 +692,15 @@ export class GameEngine {
       isReloading: false,
       reloadProgress: 0,
       isAds: false,
+      adsProgress: 0,
+      sprintProgress: 0,
       crosshairSpread: 0.08,
+      secondaryWeaponId: 'mp5',
+      secondaryWeaponName: 'MP5KA4',
+      secondaryAmmoInMag: 32,
+      secondaryAmmoReserve: 128,
     };
 
-    const reticle = this.modules.player?.getReticleNormalized() ?? { x: 0, y: 0 };
     const ase = this.modules.weapons?.getAseHudState() ?? {
       active: this.state.aseActive,
       scanning: false,
@@ -611,14 +731,17 @@ export class GameEngine {
       isReloading: weapon.isReloading,
       reloadProgress: weapon.reloadProgress,
       isAds: weapon.isAds,
+      adsProgress: weapon.adsProgress ?? (weapon.isAds ? 1 : 0),
+      sprintProgress:
+        this.modules.player?.getSprintProgress?.() ?? weapon.sprintProgress ?? 0,
+      secondaryWeaponId: weapon.secondaryWeaponId ?? null,
+      secondaryWeaponName: weapon.secondaryWeaponName ?? null,
+      secondaryAmmoInMag: weapon.secondaryAmmoInMag,
+      secondaryAmmoReserve: weapon.secondaryAmmoReserve,
       grenades: this.modules.weapons?.getGrenadeCount() ?? 3,
       maxGrenades: this.modules.weapons?.getMaxGrenades() ?? 5,
       crosshairSpread: weapon.crosshairSpread,
-      reticleX: reticle.x,
-      reticleY: reticle.y,
-      aimMode: this.state.settings.aimMode,
-      deadzoneWidth: this.state.settings.deadzoneWidth,
-      deadzoneHeight: this.state.settings.deadzoneHeight,
+      gamepadConnected: this.modules.player?.isGamepadConnected?.() ?? false,
       playerPosition:
         this.modules.player?.getPosition() ?? fromVector3(this.camera.position),
       playerYaw: this.modules.player?.getYaw() ?? this.camera.rotation.y,
@@ -683,10 +806,27 @@ export class GameEngine {
 
   public dispose(): void {
     this.running = false;
+    this.engine.stopRenderLoop();
+
     window.removeEventListener('resize', this.onResizeBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
     this.canvas.removeEventListener('click', this.onCanvasClickBound);
+
+    if (this.ssaoPipeline) {
+      try {
+        this.scene.postProcessRenderPipelineManager.detachCamerasFromRenderPipeline(
+          'conduitSSAO2',
+          this.camera
+        );
+        this.ssaoPipeline.dispose(true);
+      } catch {
+        // Ignore teardown errors
+      }
+      this.ssaoPipeline = null;
+    }
+
+    this.pipeline.dispose();
 
     this.modules.ui?.dispose();
     this.modules.audio?.dispose();
@@ -699,7 +839,6 @@ export class GameEngine {
 
     this.eventBus.clear();
     this.assets.dispose();
-    this.pipeline.dispose();
     this.scene.dispose();
     this.engine.dispose();
   }

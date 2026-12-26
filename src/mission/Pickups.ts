@@ -405,7 +405,7 @@ export class Pickups {
     for (const item of this.items.values()) {
       if (item.def.collected) continue;
       if (item.def.requiresAse && !item.revealedByAse) {
-        // Requires ASE scan first — still animate subtly
+        // Requires ASE scan first, still animate subtly
         if (item.propHandle) {
           item.propHandle.update(dt);
         } else if (this.aseActive) {

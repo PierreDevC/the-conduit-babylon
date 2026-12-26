@@ -1,5 +1,7 @@
 import { WeaponDef, WeaponId } from '../core/types';
 
+export type ReloadPhase = 'none' | 'mag_out' | 'mag_in' | 'bolt_rack';
+
 export interface ExtendedWeaponDef extends WeaponDef {
   burstCount?: number;
   burstDelaySec?: number;
@@ -7,18 +9,27 @@ export interface ExtendedWeaponDef extends WeaponDef {
   falloffStartMeters?: number;
   minFalloffMultiplier: number;
   shellReloadInterruptible?: boolean;
+  ejectsShells?: boolean;
+  shellColor?: string;
 }
 
 export const WEAPON_GLOBAL_TUNING = {
-  spreadRecoveryRateRadPerSec: 0.14,
-  spreadRecoveryDelaySec: 0.1,
+  spreadRecoveryRateRadPerSec: 0.15,
+  spreadRecoveryDelaySec: 0.09,
   crouchSpreadMultiplier: 0.65,
   moveSpreadMultiplier: 1.35,
   airSprintSpreadMultiplier: 1.85,
-  adsRecoilMultiplier: 0.65,
+  adsSpreadReductionFactor: 0.25, // 75% tighter spread during iron-sight ADS
+  adsRecoilMultiplier: 0.62,
   limbDamageMultiplier: 0.75,
-  switchDurationSec: 0.28,
+  switchDurationSec: 0.26,
   autoReloadDelaySec: 0.25,
+  adsEnterSec: 0.16,
+  adsExitSec: 0.13,
+  sprintToFireSec: 0.14,
+  reloadMagOutAt: 0.08,
+  reloadMagInAt: 0.52,
+  reloadBoltRackAt: 0.8,
 } as const;
 
 export const MELEE_TUNING = {
@@ -70,7 +81,7 @@ export const CANISTER_TUNING = {
 } as const;
 
 export const ASE_TUNING = {
-  equipDurationSec: 0.25,
+  equipDurationSec: 0.24,
   scanRangeMeters: 18.0,
   revealAuraRadiusMeters: 22.0,
   nearbyCounterRadiusMeters: 25.0,
@@ -97,15 +108,17 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     maxReserve: 126,
     reloadSeconds: 1.35,
     hipSpread: 0.018,
-    adsSpread: 0.005,
+    adsSpread: 0.0045,
     spreadPerShot: 0.008,
     maxSpread: 0.065,
     recoilPitch: 0.022,
     recoilYaw: 0.006,
-    adsFov: 62,
+    adsFov: 54,
     range: 65,
     falloffStartRatio: 0.65,
     minFalloffMultiplier: 0.6,
+    ejectsShells: true,
+    shellColor: '#D6B156',
     tracerColor: '#FFD27D',
     audioFireId: 'fire_usp45',
     audioReloadId: 'reload_complete',
@@ -124,15 +137,17 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     maxReserve: 224,
     reloadSeconds: 1.85,
     hipSpread: 0.028,
-    adsSpread: 0.011,
+    adsSpread: 0.007,
     spreadPerShot: 0.0065,
     maxSpread: 0.095,
     recoilPitch: 0.014,
     recoilYaw: 0.009,
-    adsFov: 58,
+    adsFov: 54,
     range: 55,
     falloffStartRatio: 0.55,
     minFalloffMultiplier: 0.55,
+    ejectsShells: true,
+    shellColor: '#D6B156',
     tracerColor: '#FFC25C',
     audioFireId: 'fire_mp5',
     audioReloadId: 'reload_complete',
@@ -162,6 +177,8 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     range: 120,
     falloffStartRatio: 0.7,
     minFalloffMultiplier: 0.65,
+    ejectsShells: true,
+    shellColor: '#DFB95E',
     tracerColor: '#FFE49E',
     audioFireId: 'fire_scar',
     audioReloadId: 'reload_complete',
@@ -182,15 +199,17 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     reloadSeconds: 2.6,
     shellReloadInterruptible: true,
     hipSpread: 0.068,
-    adsSpread: 0.048,
+    adsSpread: 0.044,
     spreadPerShot: 0.022,
     maxSpread: 0.11,
     recoilPitch: 0.055,
     recoilYaw: 0.014,
-    adsFov: 64,
+    adsFov: 56,
     range: 28,
     falloffStartMeters: 10,
     minFalloffMultiplier: 0.3,
+    ejectsShells: true,
+    shellColor: '#C42B2B',
     tracerColor: '#FFB04D',
     audioFireId: 'fire_shotgun',
     audioReloadId: 'reload_complete',
@@ -218,6 +237,8 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     range: 180,
     falloffStartRatio: 0.85,
     minFalloffMultiplier: 0.8,
+    ejectsShells: true,
+    shellColor: '#DFB95E',
     tracerColor: '#7CF3FF',
     audioFireId: 'fire_sniper',
     audioReloadId: 'reload_complete',
@@ -241,11 +262,12 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     maxSpread: 0.05,
     recoilPitch: 0.02,
     recoilYaw: 0.005,
-    adsFov: 56,
+    adsFov: 52,
     range: 110,
     projectileSpeed: 65,
     falloffStartRatio: 0.75,
     minFalloffMultiplier: 0.7,
+    ejectsShells: false,
     tracerColor: '#45F0FF',
     audioFireId: 'fire_scar',
     audioReloadId: 'reload_complete',
@@ -272,6 +294,7 @@ export const WEAPON_DEFS: Record<WeaponId, ExtendedWeaponDef> = {
     adsFov: 68,
     range: 18,
     minFalloffMultiplier: 1.0,
+    ejectsShells: false,
     tracerColor: '#38E4FF',
     audioFireId: 'ase_scan_tick',
     audioReloadId: 'ase_toggle',

@@ -8,11 +8,12 @@ import {
   UniversalCamera,
   Vector3,
 } from '@babylonjs/core';
-import { AssetRegistry } from '../core/AssetRegistry';
 import {
+  WeaponAnimationState,
   WeaponViewmodelHandle,
   createWeaponViewmodel,
 } from '../assets/WeaponModels';
+import { AssetRegistry } from '../core/AssetRegistry';
 import { EventBus } from '../core/EventBus';
 import {
   AseHudState,
@@ -23,7 +24,6 @@ import {
   WeaponId,
   WeaponStateSnapshot,
   fromVector3,
-  toVector3,
 } from '../core/types';
 import { PlayerController } from '../player/PlayerController';
 import { AseScanner } from './AseScanner';
@@ -34,7 +34,7 @@ import {
   ExtendedWeaponDef,
   FIREARM_ORDER,
   MELEE_TUNING,
-  WEAPON_DEFS,
+  ReloadPhase,
   WEAPON_GLOBAL_TUNING,
   getWeaponDef,
 } from './WeaponDefs';
@@ -55,10 +55,23 @@ interface WeaponInventoryEntry {
   ammoReserve: number;
 }
 
+interface ExtendedWeaponAnimationState extends WeaponAnimationState {
+  adsProgress?: number;
+  sprintProgress?: number;
+  reloadPhase?: ReloadPhase;
+  strafeTilt?: number;
+  landingJolt?: number;
+}
+
+interface ExtendedWeaponViewmodelHandle extends WeaponViewmodelHandle {
+  ejectPortNode?: TransformNode;
+}
+
 interface BuiltViewmodel {
   root: TransformNode;
   muzzle: TransformNode;
-  handle?: WeaponViewmodelHandle;
+  ejectPort?: TransformNode;
+  handle?: ExtendedWeaponViewmodelHandle;
   aseOrb?: TransformNode;
   aseRings?: TransformNode[];
 }
@@ -68,18 +81,24 @@ function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
-const DEFAULT_STARTING_WEAPONS: WeaponId[] = ['usp45', 'mp5', 'scar'];
+function easeOutCubic(t: number): number {
+  const u = 1 - clamp(t, 0, 1);
+  return 1 - u * u * u;
+}
+
+const DEFAULT_STARTING_WEAPONS: WeaponId[] = ['usp45', 'mp5'];
 
 const VIEWMODEL_HIP_OFFSET = new Vector3(0.22, -0.2, 0.44);
 const VIEWMODEL_ADS_OFFSET = new Vector3(0.0, -0.145, 0.34);
 const VIEWMODEL_ASE_OFFSET = new Vector3(0.2, -0.16, 0.46);
 
 /**
- * Full FPS weapon & gadget sandbox implementing IWeaponSubsystem:
- * - Weapons: USP45, MP5KA4, SCAR (3-rd burst), SPAS-12, HVS-45 Marksman, Deatomizer Mk4, ASE
- * - Controls: LMB Fire/Scan, RMB ADS/Zoom, 1-5 / Wheel / Q Switch, R Reload, V/F Melee, G Grenade, E/Tab ASE
- * - First-person PBR viewmodel rig (AssetRegistry-aware with crisp procedural fallbacks),
- *   walk sway, Wii-deadzone pointer tilt, recoil kickback, reload tilt, melee lunge, and ASE orb spin.
+ * Call of Duty-grade weapon & gadget sandbox implementing IWeaponSubsystem (PC + Gamepad):
+ * - True Iron-Sight / Optic ADS (0..1 adsProgress over 0.16s, 75% tighter spread, FOV zoom, audio)
+ * - Tactical Sprint-to-Fire (0.14s snap out of sprint when firing/ADS)
+ * - Multi-stage animated reloads (mag_out -> mag_in -> bolt_rack) with per-stage audio
+ * - Brass shell casing ejection ('shell_eject') + muzzle gunsmoke ('gunsmoke')
+ * - Full Gamepad controls (RT/LT/X/RB/LB/Y/D-Pad) + Secondary Weapon HUD snapshot
  */
 export class WeaponManager implements IWeaponSubsystem {
   public readonly ballistics: Ballistics;
@@ -101,10 +120,15 @@ export class WeaponManager implements IWeaponSubsystem {
   private activeWeaponId: WeaponId = 'usp45';
   private previousFirearmId: WeaponId = 'usp45';
 
-  // Firing, burst, reload & switch state
-  private fireHeld = false;
-  private fireJustPressed = false;
-  private adsHeld = false;
+  // Firing, burst, ADS, sprint-to-fire, reload & switch state
+  private mouseFireHeld = false;
+  private mouseFireJustPressed = false;
+  private mouseAdsHeld = false;
+  private wasAdsWanted = false;
+  private adsRawProgress = 0;
+  private adsProgress = 0;
+  private sprintToFireTimer = 0;
+
   private fireCooldown = 0;
   private burstRemaining = 0;
   private burstBuffered = false;
@@ -113,6 +137,10 @@ export class WeaponManager implements IWeaponSubsystem {
   private isReloading = false;
   private reloadElapsed = 0;
   private reloadDuration = 1.5;
+  private reloadPhase: ReloadPhase = 'none';
+  private reloadMagOutFired = false;
+  private reloadMagInFired = false;
+  private reloadBoltRackFired = false;
 
   private switchTimer = 0;
   private switchDuration: number = WEAPON_GLOBAL_TUNING.switchDurationSec;
@@ -191,7 +219,6 @@ export class WeaponManager implements IWeaponSubsystem {
     this.ensureViewmodel(this.activeWeaponId);
     this.showOnlyViewmodel(this.activeWeaponId);
 
-    // Bind input listeners
     this.onMouseDownBound = (e: MouseEvent) => this.handleMouseDown(e);
     this.onMouseUpBound = (e: MouseEvent) => this.handleMouseUp(e);
     this.onWheelBound = (e: WheelEvent) => this.handleWheel(e);
@@ -200,9 +227,9 @@ export class WeaponManager implements IWeaponSubsystem {
       if (this.enabled) e.preventDefault();
     };
     this.onWindowBlurBound = () => {
-      this.fireHeld = false;
-      this.fireJustPressed = false;
-      this.adsHeld = false;
+      this.mouseFireHeld = false;
+      this.mouseFireJustPressed = false;
+      this.mouseAdsHeld = false;
     };
 
     window.addEventListener('mousedown', this.onMouseDownBound);
@@ -241,7 +268,6 @@ export class WeaponManager implements IWeaponSubsystem {
 
   public setAssetRegistry(assets: AssetRegistry): void {
     this.assets = assets;
-    // Rebuild viewmodels lazily so registered high-detail models from @assets-vfx are picked up
     this.disposeViewmodels();
     this.ensureViewmodel(this.activeWeaponId);
     this.showOnlyViewmodel(this.activeWeaponId);
@@ -261,17 +287,41 @@ export class WeaponManager implements IWeaponSubsystem {
       this.viewmodelAnchor.setEnabled(true);
       this.showOnlyViewmodel(this.activeWeaponId);
     } else {
-      this.fireHeld = false;
-      this.fireJustPressed = false;
-      this.adsHeld = false;
+      this.mouseFireHeld = false;
+      this.mouseFireJustPressed = false;
+      this.mouseAdsHeld = false;
+      this.wasAdsWanted = false;
+      this.adsRawProgress = 0;
+      this.adsProgress = 0;
       this.player.setAdsActive(false);
-      this.player.aim.setAdsState(false, getWeaponDef(this.activeWeaponId).adsFov);
+      this.player.aim.setAdsProgress(0, getWeaponDef(this.activeWeaponId).adsFov);
     }
+  }
+
+  private getSecondaryWeaponEntry(): WeaponInventoryEntry | null {
+    if (this.ownedOrder.length <= 1) {
+      if (this.activeWeaponId === 'ase' && this.ownedOrder.length === 1) {
+        return this.inventory.get(this.ownedOrder[0]) ?? null;
+      }
+      return null;
+    }
+
+    if (
+      this.previousFirearmId !== this.activeWeaponId &&
+      this.inventory.has(this.previousFirearmId)
+    ) {
+      return this.inventory.get(this.previousFirearmId) ?? null;
+    }
+
+    const other = this.ownedOrder.find((id) => id !== this.activeWeaponId);
+    return other ? (this.inventory.get(other) ?? null) : null;
   }
 
   public getWeaponSnapshot(): WeaponStateSnapshot {
     const def = getWeaponDef(this.activeWeaponId);
     const entry = this.inventory.get(this.activeWeaponId);
+    const secondary = this.getSecondaryWeaponEntry();
+    const secondaryDef = secondary ? getWeaponDef(secondary.id) : null;
 
     return {
       weaponId: this.activeWeaponId,
@@ -283,8 +333,14 @@ export class WeaponManager implements IWeaponSubsystem {
       reloadProgress: this.isReloading
         ? clamp(this.reloadElapsed / Math.max(0.01, this.reloadDuration), 0, 1)
         : 0,
-      isAds: this.isAdsEffective(),
+      isAds: this.adsProgress > 0.5,
+      adsProgress: this.adsProgress,
+      sprintProgress: this.player.getSprintProgress(),
       crosshairSpread: this.computeCurrentSpread(),
+      secondaryWeaponId: secondary?.id ?? null,
+      secondaryWeaponName: secondaryDef?.shortName ?? null,
+      secondaryAmmoInMag: secondary?.ammoInMag,
+      secondaryAmmoReserve: secondary?.ammoReserve,
     };
   }
 
@@ -301,15 +357,18 @@ export class WeaponManager implements IWeaponSubsystem {
   }
 
   public reset(): void {
-    this.fireHeld = false;
-    this.fireJustPressed = false;
-    this.adsHeld = false;
+    this.mouseFireHeld = false;
+    this.mouseFireJustPressed = false;
+    this.mouseAdsHeld = false;
+    this.wasAdsWanted = false;
+    this.adsRawProgress = 0;
+    this.adsProgress = 0;
+    this.sprintToFireTimer = 0;
     this.fireCooldown = 0;
     this.burstRemaining = 0;
     this.burstBuffered = false;
     this.emptyAutoReloadTimer = -1;
-    this.isReloading = false;
-    this.reloadElapsed = 0;
+    this.cancelReload();
     this.switchTimer = 0;
     this.spreadBloom = 0;
     this.timeSinceLastShot = 999;
@@ -328,7 +387,7 @@ export class WeaponManager implements IWeaponSubsystem {
     this.showOnlyViewmodel(this.activeWeaponId);
 
     this.player.setAdsActive(false);
-    this.player.aim.setAdsState(false, getWeaponDef(this.activeWeaponId).adsFov);
+    this.player.aim.setAdsProgress(0, getWeaponDef(this.activeWeaponId).adsFov);
   }
 
   // --------------------------------------------------------------------------
@@ -349,7 +408,7 @@ export class WeaponManager implements IWeaponSubsystem {
     }
 
     this.activeWeaponId = this.ownedOrder[0];
-    this.previousFirearmId = this.ownedOrder[0];
+    this.previousFirearmId = this.ownedOrder[1] ?? this.ownedOrder[0];
   }
 
   public unlockWeapon(id: WeaponId, equipImmediately = false): void {
@@ -389,12 +448,13 @@ export class WeaponManager implements IWeaponSubsystem {
     if (weaponId && this.inventory.has(weaponId)) {
       const def = getWeaponDef(weaponId);
       const entry = this.inventory.get(weaponId)!;
-      entry.ammoReserve = Math.min(def.maxReserve, entry.ammoReserve + Math.max(def.magSize, amount));
+      entry.ammoReserve = Math.min(
+        def.maxReserve,
+        entry.ammoReserve + Math.max(def.magSize, amount)
+      );
     } else if (amount >= 100) {
-      // Military ammo restock crate: top up all carried human weapons & grenades
       this.restockAllHumanWeapons();
     } else {
-      // Standard dropped ammo box: refill active firearm + partial reserve to other owned firearms
       const targetId =
         this.activeWeaponId === 'ase' ? this.previousFirearmId : this.activeWeaponId;
       for (const [id, entry] of this.inventory.entries()) {
@@ -430,16 +490,16 @@ export class WeaponManager implements IWeaponSubsystem {
   }
 
   // --------------------------------------------------------------------------
-  // Input Handling
+  // Mouse & Keyboard Input
   // --------------------------------------------------------------------------
 
   private handleMouseDown(e: MouseEvent): void {
     if (!this.enabled) return;
     if (e.button === 0) {
-      this.fireHeld = true;
-      this.fireJustPressed = true;
+      this.mouseFireHeld = true;
+      this.mouseFireJustPressed = true;
     } else if (e.button === 2) {
-      this.adsHeld = true;
+      this.mouseAdsHeld = true;
       if (this.activeWeaponId === 'ase') {
         this.ase.triggerObjectiveGuidePulse();
       }
@@ -448,9 +508,9 @@ export class WeaponManager implements IWeaponSubsystem {
 
   private handleMouseUp(e: MouseEvent): void {
     if (e.button === 0) {
-      this.fireHeld = false;
+      this.mouseFireHeld = false;
     } else if (e.button === 2) {
-      this.adsHeld = false;
+      this.mouseAdsHeld = false;
     }
   }
 
@@ -489,13 +549,7 @@ export class WeaponManager implements IWeaponSubsystem {
         this.tryMeleeBash();
         break;
       case 'KeyQ':
-        if (this.activeWeaponId === 'ase') {
-          this.switchToWeapon(this.previousFirearmId);
-        } else if (this.previousFirearmId !== this.activeWeaponId) {
-          this.switchToWeapon(this.previousFirearmId);
-        } else {
-          this.cycleWeapon(1);
-        }
+        this.quickSwapWeapon();
         break;
       case 'Digit1':
         this.switchToSlot(1);
@@ -518,6 +572,19 @@ export class WeaponManager implements IWeaponSubsystem {
   // --------------------------------------------------------------------------
   // Weapon Switching & ASE Toggle
   // --------------------------------------------------------------------------
+
+  private quickSwapWeapon(): void {
+    if (this.activeWeaponId === 'ase') {
+      this.switchToWeapon(this.previousFirearmId);
+    } else if (
+      this.previousFirearmId !== this.activeWeaponId &&
+      this.inventory.has(this.previousFirearmId)
+    ) {
+      this.switchToWeapon(this.previousFirearmId);
+    } else {
+      this.cycleWeapon(1);
+    }
+  }
 
   private switchToSlot(slot: number): void {
     const candidates = this.ownedOrder.filter((id) => getWeaponDef(id).slot === slot);
@@ -562,6 +629,9 @@ export class WeaponManager implements IWeaponSubsystem {
     this.burstBuffered = false;
     this.emptyAutoReloadTimer = -1;
     this.spreadBloom = 0;
+    this.adsRawProgress = 0;
+    this.adsProgress = 0;
+    this.wasAdsWanted = false;
 
     this.switchDuration = WEAPON_GLOBAL_TUNING.switchDurationSec;
     this.switchTimer = this.switchDuration;
@@ -585,6 +655,9 @@ export class WeaponManager implements IWeaponSubsystem {
       this.cancelReload();
       this.burstRemaining = 0;
       this.burstBuffered = false;
+      this.adsRawProgress = 0;
+      this.adsProgress = 0;
+      this.wasAdsWanted = false;
       this.switchDuration = ASE_TUNING.equipDurationSec;
       this.switchTimer = this.switchDuration;
 
@@ -609,7 +682,7 @@ export class WeaponManager implements IWeaponSubsystem {
   }
 
   // --------------------------------------------------------------------------
-  // Reload, Grenade & Melee Actions
+  // Multi-Stage Reload, Grenade & Melee Actions
   // --------------------------------------------------------------------------
 
   private tryStartReload(): boolean {
@@ -624,24 +697,56 @@ export class WeaponManager implements IWeaponSubsystem {
     this.isReloading = true;
     this.reloadElapsed = 0;
     this.reloadDuration = def.reloadSeconds;
+    this.reloadPhase = 'mag_out';
+    this.reloadMagOutFired = false;
+    this.reloadMagInFired = false;
+    this.reloadBoltRackFired = false;
     this.burstRemaining = 0;
     this.burstBuffered = false;
     this.emptyAutoReloadTimer = -1;
 
-    this.eventBus.emit('audio:play', { id: 'reload_start', volume: 0.78 });
+    this.eventBus.emit('audio:play', { id: 'reload_start', volume: 0.72 });
     return true;
   }
 
   private cancelReload(): void {
     this.isReloading = false;
     this.reloadElapsed = 0;
+    this.reloadPhase = 'none';
+    this.reloadMagOutFired = false;
+    this.reloadMagInFired = false;
+    this.reloadBoltRackFired = false;
+  }
+
+  private updateReloadStages(): void {
+    const p = clamp(this.reloadElapsed / Math.max(0.01, this.reloadDuration), 0, 1);
+
+    if (p < WEAPON_GLOBAL_TUNING.reloadMagInAt) {
+      this.reloadPhase = 'mag_out';
+    } else if (p < WEAPON_GLOBAL_TUNING.reloadBoltRackAt) {
+      this.reloadPhase = 'mag_in';
+    } else {
+      this.reloadPhase = 'bolt_rack';
+    }
+
+    if (!this.reloadMagOutFired && p >= WEAPON_GLOBAL_TUNING.reloadMagOutAt) {
+      this.reloadMagOutFired = true;
+      this.eventBus.emit('audio:play', { id: 'reload_mag_out', volume: 0.78 });
+    }
+    if (!this.reloadMagInFired && p >= WEAPON_GLOBAL_TUNING.reloadMagInAt) {
+      this.reloadMagInFired = true;
+      this.eventBus.emit('audio:play', { id: 'reload_mag_in', volume: 0.85 });
+    }
+    if (!this.reloadBoltRackFired && p >= WEAPON_GLOBAL_TUNING.reloadBoltRackAt) {
+      this.reloadBoltRackFired = true;
+      this.eventBus.emit('audio:play', { id: 'reload_bolt_rack', volume: 0.88 });
+    }
   }
 
   private completeReload(): void {
     const def = getWeaponDef(this.activeWeaponId);
     const entry = this.inventory.get(this.activeWeaponId);
-    this.isReloading = false;
-    this.reloadElapsed = 0;
+    this.cancelReload();
     if (!entry) return;
 
     const needed = def.magSize - entry.ammoInMag;
@@ -663,6 +768,7 @@ export class WeaponManager implements IWeaponSubsystem {
 
   private tryThrowGrenade(): void {
     if (!this.grenades.canThrow()) return;
+    this.player.cancelSprint(0.25);
     const aimRay = this.player.aim.getAimRay(40);
     const yaw = this.player.getYaw();
     const right: Vec3 = { x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) };
@@ -673,7 +779,6 @@ export class WeaponManager implements IWeaponSubsystem {
       this.player.getVelocity()
     );
     if (thrown) {
-      // Subtle throw hand dip on viewmodel
       this.viewRecoilPitch -= 0.14;
       this.viewRecoilZ -= 0.06;
     }
@@ -682,6 +787,7 @@ export class WeaponManager implements IWeaponSubsystem {
   private tryMeleeBash(): void {
     if (this.meleeCooldown > 0) return;
     this.cancelReload();
+    this.player.cancelSprint(0.25);
     this.burstRemaining = 0;
     this.burstBuffered = false;
 
@@ -730,7 +836,12 @@ export class WeaponManager implements IWeaponSubsystem {
       if (Vector3.Dot(forward, dir) < minCos) continue;
 
       if (meta.entityId) {
-        if (seenEntities.has(meta.entityId) && bestEnemy && bestEnemy.entityId === meta.entityId && dist >= bestEnemy.dist) {
+        if (
+          seenEntities.has(meta.entityId) &&
+          bestEnemy &&
+          bestEnemy.entityId === meta.entityId &&
+          dist >= bestEnemy.dist
+        ) {
           continue;
         }
         seenEntities.add(meta.entityId);
@@ -746,7 +857,6 @@ export class WeaponManager implements IWeaponSubsystem {
     }
 
     if (bestEnemy) {
-      // Check stealth/backstab bonus using enemy forward vector vs player attack direction
       const enemyForward = bestEnemy.mesh.forward.clone();
       enemyForward.y = 0;
       const attackDirXZ = new Vector3(forward.x, 0, forward.z);
@@ -813,7 +923,7 @@ export class WeaponManager implements IWeaponSubsystem {
   }
 
   // --------------------------------------------------------------------------
-  // Frame Update
+  // Frame Update (CoD ADS, Sprint-to-Fire, Gamepad, Reloads, Viewmodel Rig)
   // --------------------------------------------------------------------------
 
   public update(dt: number): void {
@@ -823,17 +933,36 @@ export class WeaponManager implements IWeaponSubsystem {
     this.grenades.update(safeDt);
 
     if (!this.enabled) {
-      this.fireJustPressed = false;
+      this.mouseFireJustPressed = false;
       return;
     }
+
+    // Consume latest Gamepad snapshot (polled by PlayerController.update)
+    const gp = this.player.gamepad.getSnapshot();
+    if (gp.reloadPressed) this.tryStartReload();
+    if (gp.grenadePressed) this.tryThrowGrenade();
+    if (gp.weaponNextPressed) this.cycleWeapon(1);
+    if (gp.weaponSwapPressed) this.quickSwapWeapon();
+    if (gp.aseTogglePressed) this.toggleAse();
+    if (gp.meleePressed) this.tryMeleeBash();
+    if (gp.adsPressed && this.activeWeaponId === 'ase') {
+      this.ase.triggerObjectiveGuidePulse();
+    }
+
+    const fireHeld = this.mouseFireHeld || gp.fireHeld;
+    const fireJustPressed = this.mouseFireJustPressed || gp.firePressed;
+    const adsHeld = this.mouseAdsHeld || gp.adsHeld;
 
     // Timers
     if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - safeDt);
     if (this.switchTimer > 0) this.switchTimer = Math.max(0, this.switchTimer - safeDt);
     if (this.meleeCooldown > 0) this.meleeCooldown = Math.max(0, this.meleeCooldown - safeDt);
+    if (this.sprintToFireTimer > 0) {
+      this.sprintToFireTimer = Math.max(0, this.sprintToFireTimer - safeDt);
+    }
     this.timeSinceLastShot += safeDt;
 
-    // Update melee bash animation & hit window
+    // Melee hit window
     if (this.meleeTimer > 0) {
       const totalMelee =
         MELEE_TUNING.windupSec + MELEE_TUNING.activeWindowSec + MELEE_TUNING.recoverySec;
@@ -853,61 +982,90 @@ export class WeaponManager implements IWeaponSubsystem {
       );
     }
 
-    // ADS sync with player controller & aim system
+    // True Iron-Sight / Optic ADS interpolation (0 -> 1 in 0.16s, cancels sprint immediately!)
     const def = getWeaponDef(this.activeWeaponId);
-    const adsEffective = this.isAdsEffective();
-    this.player.setAdsActive(adsEffective);
-    this.player.aim.setAdsState(adsEffective, def.adsFov);
+    const adsWanted =
+      adsHeld &&
+      this.activeWeaponId !== 'ase' &&
+      !this.isReloading &&
+      this.switchTimer <= 0 &&
+      this.meleeTimer <= 0;
 
-    // ASE scanner update (always ticks to maintain nearbyHiddenCount)
-    this.ase.update(safeDt, this.activeWeaponId === 'ase' && this.fireHeld);
+    if (adsWanted && !this.wasAdsWanted) {
+      if (this.player.getSprintProgress() > 0.15) {
+        this.player.cancelSprint(0.2);
+      }
+      this.eventBus.emit('audio:play', { id: 'ads_in', volume: 0.34 });
+    } else if (!adsWanted && this.wasAdsWanted && this.adsRawProgress > 0.25) {
+      this.eventBus.emit('audio:play', { id: 'ads_out', volume: 0.3 });
+    }
+    this.wasAdsWanted = adsWanted;
 
-    // Firearm logic (reload, burst, trigger)
+    if (adsWanted) {
+      this.adsRawProgress = clamp(
+        this.adsRawProgress + safeDt / WEAPON_GLOBAL_TUNING.adsEnterSec,
+        0,
+        1
+      );
+    } else {
+      this.adsRawProgress = clamp(
+        this.adsRawProgress - safeDt / WEAPON_GLOBAL_TUNING.adsExitSec,
+        0,
+        1
+      );
+    }
+    this.adsProgress = easeOutCubic(this.adsRawProgress);
+
+    this.player.setAdsActive(adsWanted);
+    this.player.aim.setAdsProgress(this.adsProgress, def.adsFov);
+
+    // ASE scanner update
+    this.ase.update(safeDt, this.activeWeaponId === 'ase' && fireHeld);
+
+    // Firearm logic (reload, sprint-to-fire, burst, trigger)
     if (this.activeWeaponId !== 'ase') {
-      this.updateFirearmLogic(safeDt, def);
+      this.updateFirearmLogic(safeDt, def, fireHeld, fireJustPressed);
     }
 
-    // Clear per-frame press edge
-    this.fireJustPressed = false;
+    this.mouseFireJustPressed = false;
 
     // Animate first-person viewmodel
     this.updateViewmodelTransform(safeDt);
   }
 
-  private isAdsEffective(): boolean {
-    return (
-      this.enabled &&
-      this.adsHeld &&
-      this.activeWeaponId !== 'ase' &&
-      !this.isReloading &&
-      this.switchTimer <= 0 &&
-      this.meleeTimer <= 0 &&
-      !this.player.isSprinting()
-    );
-  }
-
   private computeCurrentSpread(): number {
     if (this.activeWeaponId === 'ase') return 0;
     const def = getWeaponDef(this.activeWeaponId);
-    const base = this.isAdsEffective() ? def.adsSpread : def.hipSpread;
+    const hipTarget = def.hipSpread;
+    const adsTarget = Math.min(
+      def.adsSpread,
+      def.hipSpread * WEAPON_GLOBAL_TUNING.adsSpreadReductionFactor
+    );
+    const base = hipTarget + (adsTarget - hipTarget) * this.adsProgress;
 
     let stanceMult = 1.0;
-    if (!this.player.isGrounded() || this.player.isSprinting()) {
+    if (!this.player.isGrounded() || this.player.getSprintProgress() > 0.45) {
       stanceMult = WEAPON_GLOBAL_TUNING.airSprintSpreadMultiplier;
     } else if (this.player.isCrouching()) {
       stanceMult = WEAPON_GLOBAL_TUNING.crouchSpreadMultiplier;
     } else if (this.player.getMovementSpeedRatio() > 0.15) {
       stanceMult = WEAPON_GLOBAL_TUNING.moveSpreadMultiplier;
     }
+    // ADS significantly dampens movement spread penalty for crisp CoD ads accuracy
+    const effectiveStanceMult = 1 + (stanceMult - 1) * (1 - this.adsProgress * 0.75);
 
-    return clamp(base * stanceMult + this.spreadBloom, 0, def.maxSpread);
+    return clamp(base * effectiveStanceMult + this.spreadBloom * (1 - this.adsProgress * 0.45), 0, def.maxSpread);
   }
 
-  private updateFirearmLogic(dt: number, def: ExtendedWeaponDef): void {
+  private updateFirearmLogic(
+    dt: number,
+    def: ExtendedWeaponDef,
+    fireHeld: boolean,
+    fireJustPressed: boolean
+  ): void {
     const entry = this.inventory.get(this.activeWeaponId);
     if (!entry) return;
 
-    // Auto-reload delay after clicking on empty mag
     if (this.emptyAutoReloadTimer >= 0) {
       this.emptyAutoReloadTimer -= dt;
       if (this.emptyAutoReloadTimer <= 0) {
@@ -916,13 +1074,12 @@ export class WeaponManager implements IWeaponSubsystem {
       }
     }
 
-    // Active reload progress
     if (this.isReloading) {
-      // SPAS-12 shotgun can interrupt reload by firing if >= 1 shell loaded
-      if (def.shellReloadInterruptible && this.fireJustPressed && entry.ammoInMag > 0) {
+      if (def.shellReloadInterruptible && fireJustPressed && entry.ammoInMag > 0) {
         this.cancelReload();
       } else {
         this.reloadElapsed += dt;
+        this.updateReloadStages();
         if (this.reloadElapsed >= this.reloadDuration) {
           this.completeReload();
         }
@@ -932,9 +1089,9 @@ export class WeaponManager implements IWeaponSubsystem {
 
     if (this.switchTimer > 0 || this.meleeTimer > 0) return;
 
-    // Continue active 3-round burst (SCAR)
+    // Active 3-round SCAR burst
     if (this.burstRemaining > 0) {
-      if (this.fireJustPressed && this.fireCooldown <= 0.08) {
+      if (fireJustPressed && this.fireCooldown <= 0.08) {
         this.burstBuffered = true;
       }
       if (this.fireCooldown <= 0) {
@@ -955,17 +1112,29 @@ export class WeaponManager implements IWeaponSubsystem {
     // Trigger evaluation
     let wantsFire = false;
     if (def.fireMode === 'auto') {
-      wantsFire = this.fireHeld;
+      wantsFire = fireHeld;
     } else if (def.fireMode === 'burst') {
-      wantsFire = this.fireJustPressed || this.burstBuffered;
+      wantsFire = fireJustPressed || this.burstBuffered;
     } else {
-      wantsFire = this.fireJustPressed;
+      wantsFire = fireJustPressed;
     }
 
     if (!wantsFire) return;
 
+    // Fast CoD sprint-to-fire transition (0.14s) when firing out of tactical sprint
+    const sprintProg = this.player.getSprintProgress();
+    if (sprintProg > 0.25 && this.sprintToFireTimer <= 0) {
+      this.player.cancelSprint(0.24);
+      this.sprintToFireTimer = WEAPON_GLOBAL_TUNING.sprintToFireSec * sprintProg;
+      return;
+    }
+    if (this.sprintToFireTimer > 0) {
+      this.player.cancelSprint(0.2);
+      return;
+    }
+
     if (this.fireCooldown > 0) {
-      if (def.fireMode === 'burst' && this.fireJustPressed && this.fireCooldown <= 0.08) {
+      if (def.fireMode === 'burst' && fireJustPressed && this.fireCooldown <= 0.08) {
         this.burstBuffered = true;
       }
       return;
@@ -1003,6 +1172,7 @@ export class WeaponManager implements IWeaponSubsystem {
     this.fireCooldown = 60 / Math.max(1, def.rpm);
     this.timeSinceLastShot = 0;
     this.emptyAutoReloadTimer = -1;
+    this.player.cancelSprint(0.22);
 
     const spread = this.computeCurrentSpread();
     const aimRay = this.player.aim.getAimRay(def.range);
@@ -1012,30 +1182,57 @@ export class WeaponManager implements IWeaponSubsystem {
     const results = this.ballistics.fireWeapon(def, aimRay, muzzleWorldPos, spread);
     const firstHit = results.find((r) => r.hit);
 
-    // Apply spread bloom & camera/viewmodel recoil
+    // Apply spread bloom & punchy camera/viewmodel recoil
     this.spreadBloom = Math.min(def.maxSpread, this.spreadBloom + def.spreadPerShot);
 
     const recoilMult =
-      this.isAdsEffective() || this.player.isCrouching()
-        ? WEAPON_GLOBAL_TUNING.adsRecoilMultiplier
-        : 1.0;
+      1 - (1 - WEAPON_GLOBAL_TUNING.adsRecoilMultiplier) * Math.max(this.adsProgress, this.player.isCrouching() ? 0.8 : 0);
     const pitchKick = def.recoilPitch * recoilMult;
     const yawKick = (Math.random() * 2 - 1) * def.recoilYaw * recoilMult;
     this.player.aim.addRecoil(pitchKick, yawKick);
 
-    this.viewRecoilZ = clamp(this.viewRecoilZ + 0.042 + pitchKick * 0.65, 0, 0.11);
-    this.viewRecoilPitch = clamp(this.viewRecoilPitch + 0.08 + pitchKick * 1.9, 0, 0.28);
+    this.viewRecoilZ = clamp(this.viewRecoilZ + 0.044 + pitchKick * 0.65, 0, 0.11);
+    this.viewRecoilPitch = clamp(this.viewRecoilPitch + 0.085 + pitchKick * 1.9, 0, 0.28);
     this.viewmodels
       .get(this.activeWeaponId)
       ?.handle?.triggerRecoil(def.id === 'shotgun' || def.id === 'sniper' ? 1.25 : 1.0);
 
-    // Emit muzzle flash VFX, gunshot audio, and weapon:fired event
+    // Muzzle flash + gunsmoke VFX
     this.eventBus.emit('vfx:spawn', {
       type: 'muzzle_flash',
       position: muzzleWorldPos,
+      direction: fromVector3(aimRay.direction),
       color: def.tracerColor,
       intensity: def.id === 'shotgun' || def.id === 'sniper' ? 1.45 : 1.0,
     });
+
+    this.eventBus.emit('vfx:spawn', {
+      type: 'gunsmoke',
+      position: muzzleWorldPos,
+      direction: fromVector3(aimRay.direction),
+      intensity: def.id === 'shotgun' ? 1.3 : 0.75,
+    });
+
+    // Brass / Shotgun shell ejection from ejectPortNode
+    if (def.ejectsShells) {
+      const ejectPos = this.getActiveEjectPortWorldPosition(muzzleWorldPos);
+      const camRight = this.camera.getDirection(Vector3.Right()).normalize();
+      const camUp = this.camera.getDirection(Vector3.Up()).normalize();
+      const camBack = this.camera.getDirection(Vector3.Forward()).scale(-0.22);
+      const ejectDir = camRight
+        .scale(1.0 + Math.random() * 0.35)
+        .add(camUp.scale(0.55 + Math.random() * 0.25))
+        .add(camBack)
+        .normalize();
+
+      this.eventBus.emit('vfx:spawn', {
+        type: 'shell_eject',
+        position: ejectPos,
+        direction: fromVector3(ejectDir),
+        color: def.shellColor ?? '#D6B156',
+        intensity: def.id === 'shotgun' ? 1.2 : 0.9,
+      });
+    }
 
     this.eventBus.emit('audio:play', {
       id: def.audioFireId,
@@ -1063,13 +1260,33 @@ export class WeaponManager implements IWeaponSubsystem {
     return fromVector3(this.camera.globalPosition.add(forward.scale(0.55)));
   }
 
+  private getActiveEjectPortWorldPosition(fallbackMuzzle: Vec3): Vec3 {
+    const vm = this.viewmodels.get(this.activeWeaponId);
+    const ejectNode = vm?.handle?.ejectPortNode ?? vm?.ejectPort;
+    if (ejectNode) {
+      ejectNode.computeWorldMatrix(true);
+      return fromVector3(ejectNode.getAbsolutePosition());
+    }
+    // Receiver-right offset behind muzzle
+    const camRight = this.camera.getDirection(Vector3.Right()).normalize();
+    const camForward = this.camera.getDirection(Vector3.Forward()).normalize();
+    return {
+      x: fallbackMuzzle.x + camRight.x * 0.05 - camForward.x * 0.22,
+      y: fallbackMuzzle.y + camRight.y * 0.05 - camForward.y * 0.22 + 0.01,
+      z: fallbackMuzzle.z + camRight.z * 0.05 - camForward.z * 0.22,
+    };
+  }
+
   // --------------------------------------------------------------------------
   // First-Person Viewmodel Rig & Procedural Fallback Builder
   // --------------------------------------------------------------------------
 
   private updateViewmodelTransform(dt: number): void {
-    const adsAlpha = this.player.aim.getAdsAlpha();
+    const adsAlpha = this.adsProgress;
+    const sprintProg = this.player.getSprintProgress();
     const speedRatio = this.player.isGrounded() ? this.player.getMovementSpeedRatio() : 0;
+    const strafeTilt = this.player.getStrafeInput();
+    const landingJolt = this.player.getLandingJolt();
     const activeVm = this.viewmodels.get(this.activeWeaponId);
 
     // Switch dip
@@ -1081,25 +1298,26 @@ export class WeaponManager implements IWeaponSubsystem {
       switchPitch = 0.45 * t;
     }
 
-    // Wii-deadzone reticle viewmodel tracking (±14° yaw, ±10° pitch per spec)
-    const reticle = this.player.aim.getReticleNormalized();
-    const wiiYaw = reticle.x * ((14 * Math.PI) / 180) * (1 - adsAlpha * 0.7);
-    const wiiPitch = reticle.y * ((10 * Math.PI) / 180) * (1 - adsAlpha * 0.7);
-
-    // Mouse look lag sway
+    // Mouse/Gamepad look lag sway
     const lookDelta = this.player.aim.getLookDelta();
-    const swayAtten = 1 - adsAlpha * 0.85;
+    const swayAtten = 1 - adsAlpha * 0.86;
     const targetSwayX = clamp(-lookDelta.x * 0.00055, -0.032, 0.032) * swayAtten;
     const targetSwayY = clamp(lookDelta.y * 0.00045, -0.025, 0.025) * swayAtten;
     const swayLerp = 1 - Math.exp(-12 * dt);
     this.swayX += (targetSwayX - this.swayX) * swayLerp;
     this.swayY += (targetSwayY - this.swayY) * swayLerp;
 
-    // If using @assets-vfx articulated WeaponViewmodelHandle, delegate internal rig anims
-    // and apply only switch dip + Wii deadzone pointer tilt on the parent anchor!
+    // Landing weapon jolt dip
+    const joltDipY = -landingJolt * 0.028 * (1 - adsAlpha * 0.7);
+
+    // Delegate articulated animation to @assets-vfx WeaponViewmodelHandle
     if (activeVm?.handle) {
-      this.viewmodelAnchor.position.set(0, switchDropY, 0);
-      this.viewmodelAnchor.rotation.set(switchPitch + wiiPitch, wiiYaw, 0);
+      this.viewmodelAnchor.position.set(0, switchDropY + joltDipY, 0);
+      this.viewmodelAnchor.rotation.set(
+        switchPitch + landingJolt * 0.05 * (1 - adsAlpha * 0.7),
+        0,
+        -strafeTilt * 0.035 * (1 - adsAlpha * 0.85)
+      );
 
       const aseHud = this.ase.getHudState();
       const aseIntensity =
@@ -1109,52 +1327,71 @@ export class WeaponManager implements IWeaponSubsystem {
             : 0.15
           : 0;
 
-      activeVm.handle.update(dt, {
+      const animState: ExtendedWeaponAnimationState = {
         isMoving: speedRatio > 0.08,
         isSprinting: this.player.isSprinting(),
-        isAds: this.isAdsEffective(),
+        isAds: adsAlpha > 0.5,
+        adsProgress: adsAlpha,
+        sprintProgress: sprintProg,
         moveSpeedRatio: speedRatio,
         swayX: -lookDelta.x * 0.05,
         swayY: lookDelta.y * 0.05,
         reloadProgress: this.isReloading
           ? clamp(this.reloadElapsed / Math.max(0.01, this.reloadDuration), 0, 1)
           : 0,
+        reloadPhase: this.isReloading ? this.reloadPhase : 'none',
+        strafeTilt,
+        landingJolt,
         aseScanIntensity: aseIntensity,
-      });
+      };
+      activeVm.handle.update(dt, animState);
       return;
     }
 
-    // Fallback procedural viewmodel animation
+    // Fallback procedural CoD viewmodel animation
     if (speedRatio > 0.05) {
-      this.bobTime += dt * (this.player.isSprinting() ? 13.5 : 9.2);
+      this.bobTime += dt * (9.2 + sprintProg * 4.5);
     }
-    const walkX = Math.cos(this.bobTime) * 0.014 * speedRatio * swayAtten;
-    const walkY = Math.abs(Math.sin(this.bobTime)) * -0.013 * speedRatio * swayAtten;
-    const idleY = Math.sin(performance.now() * 0.0022) * 0.0028 * swayAtten;
+    const walkX = Math.cos(this.bobTime) * (0.014 + sprintProg * 0.012) * speedRatio * swayAtten;
+    const walkY = Math.abs(Math.sin(this.bobTime)) * -(0.013 + sprintProg * 0.01) * speedRatio * swayAtten;
+    const idleX = Math.cos(performance.now() * 0.0014) * 0.0022 * swayAtten;
+    const idleY = Math.sin(performance.now() * 0.0028) * 0.0028 * swayAtten;
 
-    // Recoil spring decay
     const recoilDecay = Math.exp(-16 * dt);
     this.viewRecoilZ *= recoilDecay;
     this.viewRecoilPitch *= recoilDecay;
 
-    // Base offset interpolation (Hip vs ADS vs ASE)
-    let targetPos: Vector3;
-    if (this.activeWeaponId === 'ase') {
-      targetPos = VIEWMODEL_ASE_OFFSET.clone();
-    } else {
-      targetPos = Vector3.Lerp(VIEWMODEL_HIP_OFFSET, VIEWMODEL_ADS_OFFSET, adsAlpha);
-    }
+    const targetPos =
+      this.activeWeaponId === 'ase'
+        ? VIEWMODEL_ASE_OFFSET.clone()
+        : Vector3.Lerp(VIEWMODEL_HIP_OFFSET, VIEWMODEL_ADS_OFFSET, adsAlpha);
 
-    // Reload tilt & drop
+    // Multi-stage reload motion (mag_out -> mag_in -> bolt_rack)
     let reloadDropY = 0;
     let reloadRoll = 0;
     let reloadPitch = 0;
+    let reloadZ = 0;
     if (this.isReloading && this.reloadDuration > 0) {
       const p = clamp(this.reloadElapsed / this.reloadDuration, 0, 1);
-      const bell = Math.sin(p * Math.PI);
-      reloadDropY = -0.14 * bell;
-      reloadRoll = 0.52 * bell;
-      reloadPitch = 0.34 * bell;
+      if (p < 0.45) {
+        const t = easeOutCubic(p / 0.45);
+        reloadDropY = -0.11 * t;
+        reloadRoll = 0.56 * t;
+        reloadPitch = 0.28 * t;
+      } else if (p < 0.78) {
+        const t = (p - 0.45) / 0.33;
+        const slam = Math.sin(t * Math.PI) * 0.04;
+        reloadDropY = -0.11 + 0.03 * t + slam;
+        reloadRoll = 0.56 * (1 - t * 0.35);
+        reloadPitch = 0.28 - 0.08 * t;
+      } else {
+        const t = (p - 0.78) / 0.22;
+        const rack = Math.sin(t * Math.PI);
+        reloadDropY = -0.08 * (1 - t);
+        reloadRoll = 0.36 * (1 - t);
+        reloadPitch = 0.2 * (1 - t) - rack * 0.1;
+        reloadZ = -rack * 0.045;
+      }
     }
 
     // Melee lunge arc
@@ -1188,23 +1425,21 @@ export class WeaponManager implements IWeaponSubsystem {
       }
     }
 
-    // Sprint low-ready cant
-    const sprintCant =
-      this.player.isSprinting() && !this.isReloading && this.meleeTimer <= 0 ? 1 : 0;
+    // CoD tactical sprint diagonal chest tuck
+    const sprintFactor = !this.isReloading && this.meleeTimer <= 0 ? sprintProg * (1 - adsAlpha) : 0;
 
     this.viewmodelAnchor.position.set(
-      targetPos.x + walkX + this.swayX + meleeX,
-      targetPos.y + walkY + idleY + this.swayY + switchDropY + reloadDropY - sprintCant * 0.04,
-      targetPos.z - this.viewRecoilZ + meleeZ
+      targetPos.x + walkX + idleX + this.swayX + meleeX - sprintFactor * 0.09,
+      targetPos.y + walkY + idleY + this.swayY + switchDropY + reloadDropY + joltDipY - sprintFactor * 0.055,
+      targetPos.z - this.viewRecoilZ + reloadZ + meleeZ - sprintFactor * 0.04
     );
 
     this.viewmodelAnchor.rotation.set(
-      -this.viewRecoilPitch + switchPitch + reloadPitch + meleePitch + wiiPitch + sprintCant * 0.16,
-      wiiYaw + meleeYaw - sprintCant * 0.32,
-      reloadRoll + sprintCant * 0.24
+      -this.viewRecoilPitch + switchPitch + reloadPitch + meleePitch + sprintFactor * 0.18,
+      meleeYaw - sprintFactor * 0.52,
+      reloadRoll + sprintFactor * 0.36 - strafeTilt * 0.045 * (1 - adsAlpha * 0.85)
     );
 
-    // Animate ASE orb gyro spin
     if (this.activeWeaponId === 'ase' && activeVm?.aseOrb) {
       const spinSpeed = this.ase.isScanning() ? 6.8 : 1.9;
       this.aseSpinAngle += dt * spinSpeed;
@@ -1232,21 +1467,24 @@ export class WeaponManager implements IWeaponSubsystem {
     const existing = this.viewmodels.get(id);
     if (existing) return existing;
 
-    // 1. Prefer high-detail articulated viewmodels from src/assets/WeaponModels.ts when AssetRegistry is available
     if (this.assets) {
-      const handle = createWeaponViewmodel(this.scene, this.assets, id);
+      const handle = createWeaponViewmodel(
+        this.scene,
+        this.assets,
+        id
+      ) as ExtendedWeaponViewmodelHandle;
       handle.root.parent = this.viewmodelAnchor;
       this.prepareViewmodelHierarchy(handle.root);
       const built: BuiltViewmodel = {
         root: handle.root,
         muzzle: handle.muzzleNode,
+        ejectPort: handle.ejectPortNode,
         handle,
       };
       this.viewmodels.set(id, built);
       return built;
     }
 
-    // 2. Fallback procedural composite viewmodels if instantiated without AssetRegistry
     const built = this.buildProceduralViewmodel(id);
     this.viewmodels.set(id, built);
     return built;
@@ -1299,6 +1537,10 @@ export class WeaponManager implements IWeaponSubsystem {
     const muzzle = new TransformNode(`muzzle_${id}`, this.scene);
     muzzle.parent = root;
 
+    const ejectPort = new TransformNode(`eject_${id}`, this.scene);
+    ejectPort.parent = root;
+    ejectPort.position.set(0.038, 0.035, 0.08);
+
     if (id === 'ase') {
       const orbRoot = new TransformNode('aseOrbRoot', this.scene);
       orbRoot.parent = root;
@@ -1331,7 +1573,7 @@ export class WeaponManager implements IWeaponSubsystem {
 
       muzzle.position.set(0, 0, 0.12);
       this.prepareViewmodelHierarchy(root);
-      return { root, muzzle, aseOrb: orbRoot, aseRings: [ring1, ring2] };
+      return { root, muzzle, ejectPort, aseOrb: orbRoot, aseRings: [ring1, ring2] };
     }
 
     if (id === 'usp45') {
@@ -1350,11 +1592,6 @@ export class WeaponManager implements IWeaponSubsystem {
       grip.rotation.x = 0.24;
       grip.material = polymer;
       grip.parent = root;
-
-      const sight = MeshBuilder.CreateBox('uspSight', { width: 0.008, height: 0.01, depth: 0.012 }, this.scene);
-      sight.position.set(0, 0.055, 0.17);
-      sight.material = cyanGlow;
-      sight.parent = root;
 
       muzzle.position.set(0, 0.03, 0.2);
     } else if (id === 'mp5') {
@@ -1375,17 +1612,6 @@ export class WeaponManager implements IWeaponSubsystem {
       mag.material = polymer;
       mag.parent = root;
 
-      const grip = MeshBuilder.CreateBox('mp5Grip', { width: 0.036, height: 0.11, depth: 0.048 }, this.scene);
-      grip.position.set(0, -0.065, -0.02);
-      grip.rotation.x = 0.22;
-      grip.material = polymer;
-      grip.parent = root;
-
-      const holo = MeshBuilder.CreateBox('mp5Sight', { width: 0.034, height: 0.024, depth: 0.06 }, this.scene);
-      holo.position.set(0, 0.066, 0.06);
-      holo.material = cyanGlow;
-      holo.parent = root;
-
       muzzle.position.set(0, 0.024, 0.38);
     } else if (id === 'scar') {
       const upper = MeshBuilder.CreateBox('scarUpper', { width: 0.06, height: 0.082, depth: 0.44 }, this.scene);
@@ -1405,80 +1631,24 @@ export class WeaponManager implements IWeaponSubsystem {
       scope.material = gunmetal;
       scope.parent = root;
 
-      const lens = MeshBuilder.CreateCylinder('scarLens', { height: 0.01, diameter: 0.028 }, this.scene);
-      lens.rotation.x = Math.PI * 0.5;
-      lens.position.set(0, 0.084, 0.022);
-      lens.material = cyanGlow;
-      lens.parent = root;
-
-      const mag = MeshBuilder.CreateBox('scarMag', { width: 0.034, height: 0.14, depth: 0.06 }, this.scene);
-      mag.position.set(0, -0.085, 0.16);
-      mag.rotation.x = -0.1;
-      mag.material = polymer;
-      mag.parent = root;
-
       muzzle.position.set(0, 0.025, 0.53);
-    } else if (id === 'shotgun') {
-      const receiver = MeshBuilder.CreateBox('spasBody', { width: 0.062, height: 0.075, depth: 0.36 }, this.scene);
-      receiver.position.set(0, 0.01, 0.08);
+    } else {
+      const receiver = MeshBuilder.CreateBox(`${id}Body`, { width: 0.06, height: 0.075, depth: 0.4 }, this.scene);
+      receiver.position.set(0, 0.015, 0.1);
       receiver.material = gunmetal;
       receiver.parent = root;
 
-      const barrel = MeshBuilder.CreateCylinder('spasBarrel', { height: 0.34, diameter: 0.032 }, this.scene);
+      const barrel = MeshBuilder.CreateCylinder(`${id}Barrel`, { height: 0.28, diameter: 0.028 }, this.scene);
       barrel.rotation.x = Math.PI * 0.5;
-      barrel.position.set(0, 0.034, 0.34);
+      barrel.position.set(0, 0.03, 0.42);
       barrel.material = chrome;
       barrel.parent = root;
 
-      const pump = MeshBuilder.CreateBox('spasPump', { width: 0.058, height: 0.044, depth: 0.18 }, this.scene);
-      pump.position.set(0, -0.012, 0.28);
-      pump.material = polymer;
-      pump.parent = root;
-
-      muzzle.position.set(0, 0.034, 0.52);
-    } else if (id === 'sniper') {
-      const chassis = MeshBuilder.CreateBox('sniperBody', { width: 0.056, height: 0.076, depth: 0.48 }, this.scene);
-      chassis.position.set(0, 0.015, 0.12);
-      chassis.material = gunmetal;
-      chassis.parent = root;
-
-      const barrel = MeshBuilder.CreateCylinder('sniperBarrel', { height: 0.34, diameter: 0.02 }, this.scene);
-      barrel.rotation.x = Math.PI * 0.5;
-      barrel.position.set(0, 0.03, 0.5);
-      barrel.material = chrome;
-      barrel.parent = root;
-
-      const scope = MeshBuilder.CreateCylinder('sniperScope', { height: 0.22, diameter: 0.042 }, this.scene);
-      scope.rotation.x = Math.PI * 0.5;
-      scope.position.set(0, 0.085, 0.12);
-      scope.material = polymer;
-      scope.parent = root;
-
-      const lens = MeshBuilder.CreateCylinder('sniperLens', { height: 0.01, diameter: 0.032 }, this.scene);
-      lens.rotation.x = Math.PI * 0.5;
-      lens.position.set(0, 0.085, 0.008);
-      lens.material = cyanGlow;
-      lens.parent = root;
-
-      muzzle.position.set(0, 0.03, 0.68);
-    } else {
-      // Deatomizer Mk4 Trust prototype energy pistol
-      const housing = MeshBuilder.CreateBox('deatBody', { width: 0.054, height: 0.068, depth: 0.3 }, this.scene);
-      housing.position.set(0, 0.02, 0.08);
-      housing.material = chrome;
-      housing.parent = root;
-
-      const coil = MeshBuilder.CreateCylinder('deatCoil', { height: 0.16, diameter: 0.04 }, this.scene);
-      coil.rotation.x = Math.PI * 0.5;
-      coil.position.set(0, 0.028, 0.24);
-      coil.material = cyanGlow;
-      coil.parent = root;
-
-      muzzle.position.set(0, 0.028, 0.34);
+      muzzle.position.set(0, 0.03, 0.56);
     }
 
     this.prepareViewmodelHierarchy(root);
-    return { root, muzzle };
+    return { root, muzzle, ejectPort };
   }
 
   private disposeViewmodels(): void {

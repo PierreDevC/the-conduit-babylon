@@ -20,10 +20,12 @@ function bootstrap(): void {
     enableStubPreview: false,
   });
 
-  engine.loadFullMission();
-
   window.__CONDUIT_ENGINE__ = engine;
   engine.start();
+
+  void engine.loadFullMission().catch((err) => {
+    console.error('[TheConduit] Mission bootstrap error:', err);
+  });
 
   window.addEventListener('beforeunload', () => {
     engine.dispose();

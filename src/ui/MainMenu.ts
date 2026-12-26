@@ -1,5 +1,12 @@
 import type { EventBus } from '../core/EventBus';
 import type { GamePhase, MissionStats } from '../core/types';
+import {
+  BRONZE_PYRAMID_SVG,
+  CONDUIT_CURSOR_PIP_SVG,
+  renderAseBlueprintReticleSvg,
+  renderCircuitRailSvg,
+  renderConduitWordmarkSvg,
+} from './ConduitArtwork';
 
 export interface MainMenuOptions {
   eventBus: EventBus;
@@ -7,19 +14,35 @@ export interface MainMenuOptions {
   onReturnToMenu: () => void;
 }
 
+interface RailEntry {
+  button: HTMLButtonElement;
+  description: string;
+  action: () => void;
+}
+
 export class MainMenu {
   public readonly element: HTMLDivElement;
-  private readonly titleOverlay: HTMLDivElement;
+
+  private readonly loadingOverlay: HTMLDivElement;
+  private readonly loadingFillEl: HTMLDivElement;
+  private readonly loadingPctEl: HTMLSpanElement;
+  private readonly loadingStageEl: HTMLSpanElement;
+
+  private readonly mainOverlay: HTMLDivElement;
+  private readonly contextLineEl: HTMLDivElement;
+  private readonly railEntries: RailEntry[] = [];
+  private focusedRailIndex = 0;
+
   private readonly briefingOverlay: HTMLDivElement;
-  private readonly endOverlay: HTMLDivElement;
-  private readonly endPanel: HTMLDivElement;
-  private readonly endTitleEl: HTMLHeadingElement;
-  private readonly endTagEl: HTMLSpanElement;
-  private readonly endSubtitleEl: HTMLParagraphElement;
-  private readonly endStatsGrid: HTMLDivElement;
-  private readonly endCheckpointBtn: HTMLButtonElement;
+
+  private readonly debriefOverlay: HTMLDivElement;
+  private readonly debriefTitleEl: HTMLHeadingElement;
+  private readonly debriefSubEl: HTMLParagraphElement;
+  private readonly debriefStatsEl: HTMLDivElement;
+  private readonly debriefCheckpointBtn: HTMLButtonElement;
 
   private readonly eventBus: EventBus;
+  private activeView: 'loading' | 'menu' | 'briefing' | 'debrief' | 'hidden' = 'loading';
 
   constructor(parent: HTMLElement, options: MainMenuOptions) {
     this.eventBus = options.eventBus;
@@ -27,151 +50,210 @@ export class MainMenu {
     this.element = document.createElement('div');
     this.element.className = 'conduit-ui-layer';
 
-    // ==================== 1. TITLE SCREEN ====================
-    this.titleOverlay = document.createElement('div');
-    this.titleOverlay.className = 'conduit-overlay title-backdrop';
-
-    const titleBlock = document.createElement('div');
-    titleBlock.className = 'conduit-title-block';
-    titleBlock.innerHTML = `
-      <div class="conduit-eyebrow">TRUST CLASSIFIED DOSSIER // MISSION 02</div>
-      <h1 class="conduit-main-title">THE CONDUIT</h1>
-      <div class="conduit-subtitle-bar">THE CONDUIT — REAGAN NATIONAL AIRPORT</div>
-      <p class="conduit-menu-desc">
-        Rogue Trust operatives have locked down Ronald Reagan Washington National Airport.
-        Equip the All-Seeing Eye, push through Terminal Security and the Main Concourse,
-        and reach the underground Metro evacuation train before detonation.
-      </p>
+    // ==================== 1. LOADING SCREEN ====================
+    this.loadingOverlay = document.createElement('div');
+    this.loadingOverlay.className = 'conduit-loading-screen';
+    this.loadingOverlay.innerHTML = `
+      <div style="width:168px;height:168px;">${renderAseBlueprintReticleSvg(168)}</div>
+      <div class="conduit-loading-title">Mission 02: Contagion</div>
+      <div class="conduit-loading-sub">Reagan National Airport | Washington, D.C.</div>
     `;
 
-    const titleButtons = document.createElement('div');
-    titleButtons.className = 'conduit-btn-stack';
-    titleButtons.append(
-      this.makeButton('Start Mission', 'primary', () => {
-        this.eventBus.emit('game:start_requested', {});
-      }),
-      this.makeButton('Mission Briefing', '', () => {
-        this.showBriefing();
-      }),
-      this.makeButton('Settings & Wii Aim', '', () => {
-        options.onOpenSettings();
-      })
-    );
-    titleBlock.appendChild(titleButtons);
+    const trackWrap = document.createElement('div');
+    trackWrap.className = 'conduit-loading-track-wrap';
+    const track = document.createElement('div');
+    track.className = 'conduit-loading-track';
+    this.loadingFillEl = document.createElement('div');
+    this.loadingFillEl.className = 'conduit-loading-fill';
+    track.appendChild(this.loadingFillEl);
 
-    const controlsStrip = document.createElement('div');
-    controlsStrip.className = 'conduit-controls-strip';
-    controlsStrip.innerHTML = `
-      <span><b>WASD</b> Move</span>
-      <span><b>SHIFT</b> Sprint</span>
-      <span><b>SPACE</b> Jump</span>
-      <span><b>LMB</b> Fire</span>
-      <span><b>RMB</b> ADS</span>
-      <span><b>R</b> Reload</span>
-      <span><b>G</b> Grenade</span>
-      <span><b>V/F</b> Melee</span>
-      <span><b>E/TAB</b> ASE Scanner</span>
-      <span><b>1-4</b> Weapons</span>
-      <span><b>ESC</b> Pause</span>
+    const metaRow = document.createElement('div');
+    metaRow.className = 'conduit-loading-meta';
+    this.loadingStageEl = document.createElement('span');
+    this.loadingStageEl.textContent = 'Initializing Quantum3 engine...';
+    this.loadingPctEl = document.createElement('span');
+    this.loadingPctEl.textContent = '0%';
+    metaRow.append(this.loadingStageEl, this.loadingPctEl);
+
+    trackWrap.append(track, metaRow);
+    this.loadingOverlay.appendChild(trackWrap);
+
+    // ==================== 2. 1-TO-1 RETAIL MAIN MENU (ref_05) ====================
+    this.mainOverlay = document.createElement('div');
+    this.mainOverlay.className = 'conduit-main-menu conduit-hidden';
+
+    // Left rotating ASE technical blueprint reticle
+    const motif = document.createElement('div');
+    motif.className = 'conduit-main-motif';
+    motif.innerHTML = renderAseBlueprintReticleSvg(340);
+
+    // Upper-right slanted 45-degree circuit-rail menu
+    const railMenu = document.createElement('div');
+    railMenu.className = 'conduit-rail-menu';
+
+    const items: Array<{ label: string; description: string; action: () => void }> = [
+      {
+        label: 'Campaign',
+        description: 'Deploy to Reagan National Airport and intercept Prometheus.',
+        action: () => this.eventBus.emit('game:start_requested', {}),
+      },
+      {
+        label: 'Mission Briefing',
+        description: 'Review Trust intelligence dossier and primary airport objectives.',
+        action: () => this.showBriefing(),
+      },
+      {
+        label: 'Settings',
+        description: 'Configure mouse, controller, graphics, audio, and gameplay options.',
+        action: () => options.onOpenSettings(),
+      },
+    ];
+
+    items.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'conduit-rail-item';
+      btn.innerHTML = `
+        ${renderCircuitRailSvg(`main-${idx}`)}
+        <span class="conduit-rail-label-wrap">
+          ${CONDUIT_CURSOR_PIP_SVG}
+          <span class="conduit-rail-label">${item.label}</span>
+        </span>
+      `;
+      btn.addEventListener('mouseenter', () => {
+        this.setFocusedRail(idx, true);
+      });
+      btn.addEventListener('click', () => {
+        this.eventBus.emit('audio:play', { id: 'ui_click', volume: 0.65 });
+        item.action();
+      });
+      railMenu.appendChild(btn);
+      this.railEntries.push({
+        button: btn,
+        description: item.description,
+        action: item.action,
+      });
+    });
+
+    // Lower-center-right metallic silver THE CONDUIT SVG wordmark
+    const wordmarkAnchor = document.createElement('div');
+    wordmarkAnchor.className = 'conduit-wordmark-anchor';
+    wordmarkAnchor.innerHTML = `
+      ${renderConduitWordmarkSvg('main')}
+      <div class="conduit-wordmark-sub">Mission 02 | Contagion | Reagan National Airport</div>
     `;
 
-    this.titleOverlay.append(titleBlock, controlsStrip);
+    // Single clean bottom-left context description line (ZERO controls bar!)
+    this.contextLineEl = document.createElement('div');
+    this.contextLineEl.className = 'conduit-context-line';
 
-    // ==================== 2. BRIEFING OVERLAY ====================
+    this.mainOverlay.append(motif, railMenu, wordmarkAnchor, this.contextLineEl);
+    this.setFocusedRail(0, false);
+
+    // ==================== 3. MISSION BRIEFING DOSSIER (ref_02) ====================
     this.briefingOverlay = document.createElement('div');
-    this.briefingOverlay.className = 'conduit-overlay conduit-hidden';
+    this.briefingOverlay.className = 'conduit-submenu-backdrop conduit-hidden';
+    this.briefingOverlay.innerHTML = `
+      <div class="conduit-page-header">
+        <div class="conduit-page-title-row">
+          <h2 class="conduit-page-title">Mission Briefing</h2>
+        </div>
+        <div class="conduit-header-rule"><div class="conduit-header-tab"></div></div>
+      </div>
+    `;
 
-    const briefPanel = document.createElement('div');
-    briefPanel.className = 'conduit-panel wide';
-    briefPanel.innerHTML = `
-      <div class="conduit-panel-header">
-        <h2 class="conduit-panel-title">Mission 02: Contagion</h2>
-        <span class="conduit-panel-tag">PRIORITY ALPHA // DCA</span>
+    const briefStage = document.createElement('div');
+    briefStage.className = 'conduit-dossier-stage';
+
+    const briefFrame = document.createElement('div');
+    briefFrame.className = 'conduit-chamfer-frame';
+    briefFrame.innerHTML = `
+      <div class="conduit-briefing-head">
+        ${BRONZE_PYRAMID_SVG}
+        <div>
+          <h3 class="conduit-briefing-title">MISSION 02: CONTAGION</h3>
+          <div class="conduit-briefing-meta">AGENT: MICHAEL FORD | HANDLER: JOHN ADAMS | LOCATION: REAGAN NATIONAL AIRPORT</div>
+        </div>
       </div>
-      <div class="conduit-briefing-meta">
-        <div><strong>OPERATIVE:</strong> AGENT MICHAEL FORD</div>
-        <div><strong>HANDLER:</strong> JOHN ADAMS (THE TRUST)</div>
-        <div><strong>LOCATION:</strong> REAGAN NATIONAL AIRPORT, DC</div>
-        <div><strong>GADGET:</strong> ALL-SEEING EYE (ASE MK.I)</div>
-      </div>
-      <p class="conduit-menu-desc" style="max-width:none; margin-bottom:10px;">
-        "Ford, Prometheus has compromised the airport transit hub and deployed heavily armed
-        Trust agents across the terminal. Eliminate resistance, scan hidden security nodes and
-        Trust Data Disks with the ASE, and board the forward Metro car before the terminal blows."
+      <p class="conduit-briefing-body">
+        Rogue Trust operatives have locked down Ronald Reagan Washington National Airport under
+        orders from Prometheus. Armed squads hold the arrival security checkpoint, the grand
+        concourse mezzanines, and the underground Metro platform.
       </p>
-      <div style="font-size:11px;font-weight:800;letter-spacing:0.14em;color:#68e4ff;text-transform:uppercase;">
-        Primary Directives
-      </div>
-      <ul class="conduit-briefing-list">
-        <li>Exit the arrival lobby and breach the TSA Security Checkpoint (watch for metal detector ambushes).</li>
-        <li>Cross the Main Terminal Concourse — neutralize balcony snipers and rappel squads, and exploit red explosive canisters.</li>
-        <li>Descend the escalators to the underground Metro station and clear the boarding platform.</li>
-        <li>Use the <strong>All-Seeing Eye [E]</strong> to uncover hidden Trust Data Disks and bypass encrypted locks.</li>
+      <p class="conduit-briefing-body">
+        Equip your All-Seeing Eye (ASE) to reveal hidden Trust Data Disks and bypass encrypted
+        security locks. Fight through the terminal and board the forward Metro evacuation train
+        before detonation.
+      </p>
+      <ul class="conduit-briefing-objectives">
+        <li>01 | Breach the Terminal Security Checkpoint and eliminate the metal detector ambush.</li>
+        <li>02 | Clear National Hall, suppress upper-mezzanine snipers, and defeat the rappel squad.</li>
+        <li>03 | Descend to the Metro Station platform, recover Trust Data Disks, and board the train.</li>
       </ul>
     `;
 
-    const briefBtns = document.createElement('div');
-    briefBtns.className = 'conduit-btn-row';
-    briefBtns.append(
-      this.makeButton('Deploy to Terminal', 'primary compact', () => {
-        this.eventBus.emit('game:start_requested', {});
-      }),
-      this.makeButton('Back to Title', 'compact', () => {
-        this.showTitle();
-      })
-    );
-    briefPanel.appendChild(briefBtns);
-    this.briefingOverlay.appendChild(briefPanel);
+    const briefActions = document.createElement('div');
+    briefActions.className = 'conduit-action-row';
+    const briefBackBtn = this.makeMetalButton('Back', '', () => this.showTitle());
+    const briefDeployBtn = this.makeMetalButton('Deploy', 'bronze', () => {
+      this.eventBus.emit('game:start_requested', {});
+    });
+    briefActions.append(briefBackBtn, briefDeployBtn);
+    briefStage.append(briefFrame, briefActions);
+    this.briefingOverlay.appendChild(briefStage);
 
-    // ==================== 3. MISSION COMPLETE / GAME OVER ====================
-    this.endOverlay = document.createElement('div');
-    this.endOverlay.className = 'conduit-overlay conduit-hidden';
+    // ==================== 4. MISSION COMPLETED / FAILED (ref_07) ====================
+    this.debriefOverlay = document.createElement('div');
+    this.debriefOverlay.className = 'conduit-debrief-overlay conduit-hidden';
 
-    this.endPanel = document.createElement('div');
-    this.endPanel.className = 'conduit-panel wide';
+    this.debriefTitleEl = document.createElement('h2');
+    this.debriefTitleEl.className = 'conduit-debrief-title';
 
-    const endHeader = document.createElement('div');
-    endHeader.className = 'conduit-panel-header';
-    this.endTitleEl = document.createElement('h2');
-    this.endTitleEl.className = 'conduit-panel-title';
-    this.endTagEl = document.createElement('span');
-    this.endTagEl.className = 'conduit-panel-tag';
-    endHeader.append(this.endTitleEl, this.endTagEl);
+    this.debriefSubEl = document.createElement('p');
+    this.debriefSubEl.className = 'conduit-debrief-sub';
 
-    this.endSubtitleEl = document.createElement('p');
-    this.endSubtitleEl.className = 'conduit-menu-desc';
-    this.endSubtitleEl.style.maxWidth = 'none';
+    this.debriefStatsEl = document.createElement('div');
+    this.debriefStatsEl.className = 'conduit-debrief-stats';
 
-    this.endStatsGrid = document.createElement('div');
-    this.endStatsGrid.className = 'conduit-stats-grid';
+    const debriefActions = document.createElement('div');
+    debriefActions.className = 'conduit-debrief-actions';
 
-    const endBtns = document.createElement('div');
-    endBtns.className = 'conduit-btn-row';
-    const restartBtn = this.makeButton('Restart Mission', 'primary compact', () => {
+    const playAgainBtn = this.makeMetalButton('Play Again', 'bronze', () => {
       this.eventBus.emit('game:restart_requested', {});
     });
-    this.endCheckpointBtn = this.makeButton('Load Checkpoint', 'compact', () => {
+    this.debriefCheckpointBtn = this.makeMetalButton('Reload Checkpoint', '', () => {
       this.eventBus.emit('game:checkpoint_restart', {});
     });
-    const menuBtn = this.makeButton('Main Menu', 'compact', () => {
+    const toMenuBtn = this.makeMetalButton('Main Menu', '', () => {
       options.onReturnToMenu();
     });
-    endBtns.append(restartBtn, this.endCheckpointBtn, menuBtn);
+    debriefActions.append(playAgainBtn, this.debriefCheckpointBtn, toMenuBtn);
 
-    this.endPanel.append(endHeader, this.endSubtitleEl, this.endStatsGrid, endBtns);
-    this.endOverlay.appendChild(this.endPanel);
+    this.debriefOverlay.append(
+      this.debriefTitleEl,
+      this.debriefSubEl,
+      this.debriefStatsEl,
+      debriefActions
+    );
 
-    this.element.append(this.titleOverlay, this.briefingOverlay, this.endOverlay);
+    this.element.append(
+      this.loadingOverlay,
+      this.mainOverlay,
+      this.briefingOverlay,
+      this.debriefOverlay
+    );
     parent.appendChild(this.element);
   }
 
-  private makeButton(label: string, extraClass: string, onClick: () => void): HTMLButtonElement {
+  private makeMetalButton(
+    label: string,
+    extraClass: string,
+    onClick: () => void
+  ): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `conduit-btn ${extraClass}`;
-    btn.innerHTML = extraClass.includes('compact')
-      ? `<span>${label}</span>`
-      : `<span>${label}</span><span>›</span>`;
+    btn.className = `conduit-metal-btn ${extraClass}`.trim();
+    btn.textContent = label;
     btn.addEventListener('mouseenter', () => {
       this.eventBus.emit('audio:play', { id: 'ui_hover', volume: 0.45 });
     });
@@ -182,38 +264,97 @@ export class MainMenu {
     return btn;
   }
 
-  public showTitle(): void {
-    this.titleOverlay.classList.remove('conduit-hidden');
+  public setFocusedRail(index: number, playHoverSfx: boolean): void {
+    const len = this.railEntries.length;
+    if (len === 0) return;
+    const next = ((index % len) + len) % len;
+    if (playHoverSfx && next !== this.focusedRailIndex) {
+      this.eventBus.emit('audio:play', { id: 'ui_hover', volume: 0.45 });
+    }
+    this.focusedRailIndex = next;
+    this.railEntries.forEach((entry, i) => {
+      entry.button.classList.toggle('focused', i === next);
+    });
+    this.contextLineEl.textContent = this.railEntries[next].description;
+  }
+
+  public navigate(delta: number): void {
+    if (this.activeView === 'menu') {
+      this.setFocusedRail(this.focusedRailIndex + delta, true);
+    }
+  }
+
+  public activateFocused(): void {
+    if (this.activeView === 'menu') {
+      this.eventBus.emit('audio:play', { id: 'ui_click', volume: 0.65 });
+      this.railEntries[this.focusedRailIndex]?.action();
+    } else if (this.activeView === 'briefing') {
+      this.eventBus.emit('audio:play', { id: 'ui_click', volume: 0.65 });
+      this.eventBus.emit('game:start_requested', {});
+    } else if (this.activeView === 'debrief') {
+      this.eventBus.emit('audio:play', { id: 'ui_click', volume: 0.65 });
+      this.eventBus.emit('game:restart_requested', {});
+    }
+  }
+
+  public handleBack(): boolean {
+    if (this.activeView === 'briefing') {
+      this.eventBus.emit('audio:play', { id: 'ui_click', volume: 0.55 });
+      this.showTitle();
+      return true;
+    }
+    return false;
+  }
+
+  public setLoadingProgress(progress: number, label?: string): void {
+    const clamped = Math.max(0, Math.min(1, progress));
+    this.loadingFillEl.style.width = `${(clamped * 100).toFixed(1)}%`;
+    this.loadingPctEl.textContent = `${Math.round(clamped * 100)}%`;
+    if (label) {
+      this.loadingStageEl.textContent = label.replace(/\u2014/g, ' - ');
+    }
+  }
+
+  public showLoading(): void {
+    this.activeView = 'loading';
+    this.loadingOverlay.classList.remove('conduit-hidden');
+    this.mainOverlay.classList.add('conduit-hidden');
     this.briefingOverlay.classList.add('conduit-hidden');
-    this.endOverlay.classList.add('conduit-hidden');
+    this.debriefOverlay.classList.add('conduit-hidden');
+  }
+
+  public showTitle(): void {
+    this.activeView = 'menu';
+    this.loadingOverlay.classList.add('conduit-hidden');
+    this.mainOverlay.classList.remove('conduit-hidden');
+    this.briefingOverlay.classList.add('conduit-hidden');
+    this.debriefOverlay.classList.add('conduit-hidden');
+    this.setFocusedRail(this.focusedRailIndex, false);
   }
 
   public showBriefing(): void {
-    this.titleOverlay.classList.add('conduit-hidden');
+    this.activeView = 'briefing';
+    this.loadingOverlay.classList.add('conduit-hidden');
+    this.mainOverlay.classList.add('conduit-hidden');
     this.briefingOverlay.classList.remove('conduit-hidden');
-    this.endOverlay.classList.add('conduit-hidden');
+    this.debriefOverlay.classList.add('conduit-hidden');
   }
 
   public showEndScreen(phase: 'victory' | 'gameover', stats: MissionStats): void {
-    this.titleOverlay.classList.add('conduit-hidden');
+    this.activeView = 'debrief';
+    this.loadingOverlay.classList.add('conduit-hidden');
+    this.mainOverlay.classList.add('conduit-hidden');
     this.briefingOverlay.classList.add('conduit-hidden');
-    this.endOverlay.classList.remove('conduit-hidden');
+    this.debriefOverlay.classList.remove('conduit-hidden');
 
     const isVictory = phase === 'victory';
-    this.endPanel.classList.toggle('victory', isVictory);
-    this.endPanel.classList.toggle('gameover', !isVictory);
+    this.debriefTitleEl.textContent = isVictory ? 'Mission Completed' : 'Mission Failed';
+    this.debriefTitleEl.classList.toggle('failed', !isVictory);
+    this.debriefSubEl.textContent = isVictory
+      ? 'Metro extraction confirmed at Reagan National Airport.'
+      : 'Agent Michael Ford was neutralized in the terminal.';
 
-    this.endTitleEl.textContent = isVictory
-      ? 'Mission Completed'
-      : 'Agent Down — Mission Failed';
-    this.endTagEl.textContent = isVictory
-      ? 'METRO EXTRACTION CONFIRMED'
-      : 'SIGNAL LOST // DCA';
-    this.endSubtitleEl.textContent = isVictory
-      ? 'Michael Ford boarded the Metro evacuation train as the terminal detonated. Debrief telemetry logged below.'
-      : 'Critical trauma sustained inside Reagan National Airport. Reload your last checkpoint or restart the mission.';
-
-    this.endCheckpointBtn.classList.toggle('conduit-hidden', isVictory);
+    this.debriefCheckpointBtn.classList.toggle('conduit-hidden', isVictory);
 
     const accuracy =
       stats.shotsFired > 0 ? Math.round((stats.shotsHit / stats.shotsFired) * 100) : 0;
@@ -221,36 +362,34 @@ export class MainMenu {
     const secs = Math.floor(stats.elapsedSeconds % 60);
     const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
-    this.endStatsGrid.innerHTML = `
-      <div class="conduit-stat-card">
-        <span class="conduit-stat-label">Mission Time</span>
-        <span class="conduit-stat-val">${timeStr}</span>
+    this.debriefStatsEl.innerHTML = `
+      <div class="conduit-debrief-stat">
+        <span class="conduit-debrief-stat-label">Time</span>
+        <span class="conduit-debrief-stat-val">${timeStr}</span>
       </div>
-      <div class="conduit-stat-card">
-        <span class="conduit-stat-label">Accuracy</span>
-        <span class="conduit-stat-val">${accuracy}%</span>
+      <div class="conduit-debrief-stat">
+        <span class="conduit-debrief-stat-label">Eliminations</span>
+        <span class="conduit-debrief-stat-val">${stats.enemiesKilled}</span>
       </div>
-      <div class="conduit-stat-card">
-        <span class="conduit-stat-label">Headshots</span>
-        <span class="conduit-stat-val">${stats.headshots}</span>
+      <div class="conduit-debrief-stat">
+        <span class="conduit-debrief-stat-label">Headshots</span>
+        <span class="conduit-debrief-stat-val">${stats.headshots}</span>
       </div>
-      <div class="conduit-stat-card">
-        <span class="conduit-stat-label">Hostiles Neutralized</span>
-        <span class="conduit-stat-val">${stats.enemiesKilled}</span>
+      <div class="conduit-debrief-stat">
+        <span class="conduit-debrief-stat-label">Accuracy</span>
+        <span class="conduit-debrief-stat-val">${accuracy}%</span>
       </div>
-      <div class="conduit-stat-card">
-        <span class="conduit-stat-label">Trust Data Disks</span>
-        <span class="conduit-stat-val">${stats.trustDisksFound} / ${stats.trustDisksTotal}</span>
-      </div>
-      <div class="conduit-stat-card">
-        <span class="conduit-stat-label">Damage Taken</span>
-        <span class="conduit-stat-val">${Math.round(stats.damageTaken)}</span>
+      <div class="conduit-debrief-stat">
+        <span class="conduit-debrief-stat-label">Trust Disks</span>
+        <span class="conduit-debrief-stat-val">${stats.trustDisksFound}/${stats.trustDisksTotal}</span>
       </div>
     `;
   }
 
   public syncPhase(phase: GamePhase, stats: MissionStats): void {
-    if (phase === 'menu') {
+    if (phase === 'loading') {
+      this.showLoading();
+    } else if (phase === 'menu') {
       this.showTitle();
     } else if (phase === 'briefing') {
       this.showBriefing();
@@ -262,9 +401,15 @@ export class MainMenu {
   }
 
   public hideAll(): void {
-    this.titleOverlay.classList.add('conduit-hidden');
+    this.activeView = 'hidden';
+    this.loadingOverlay.classList.add('conduit-hidden');
+    this.mainOverlay.classList.add('conduit-hidden');
     this.briefingOverlay.classList.add('conduit-hidden');
-    this.endOverlay.classList.add('conduit-hidden');
+    this.debriefOverlay.classList.add('conduit-hidden');
+  }
+
+  public isActive(): boolean {
+    return this.activeView !== 'hidden' && this.activeView !== 'loading';
   }
 
   public dispose(): void {

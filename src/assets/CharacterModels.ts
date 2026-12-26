@@ -1,14 +1,16 @@
 import {
   AbstractMesh,
+  AnimationGroup,
   Color3,
   MeshBuilder,
+  Node,
   PBRMaterial,
   Scene,
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
 import { AssetRegistry } from '../core/AssetRegistry';
-import { EnemyArchetype, HitboxZone, MeshMetadata } from '../core/types';
+import { EnemyArchetype, HitboxZone, MeshMetadata, WeaponId } from '../core/types';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
 
 export type CharacterPose =
@@ -66,6 +68,42 @@ function tagHitbox(
   mesh.checkCollisions = false;
 }
 
+function findBoneTransform(rootNodes: Node[], boneSuffix: string): TransformNode | null {
+  const target = boneSuffix.toLowerCase();
+  for (const rn of rootNodes) {
+    const desc = rn.getDescendants(false);
+    for (const node of desc) {
+      if (node instanceof TransformNode && node.name.toLowerCase().includes(target)) {
+        return node;
+      }
+    }
+  }
+  return null;
+}
+
+function findAnimClip(groups: AnimationGroup[], candidates: string[]): AnimationGroup | null {
+  for (const cand of candidates) {
+    const lower = cand.toLowerCase();
+    const match = groups.find((g) => g.name.toLowerCase().includes(lower));
+    if (match) return match;
+  }
+  return null;
+}
+
+function archetypeWeaponId(archetype: EnemyArchetype): WeaponId {
+  switch (archetype) {
+    case 'balcony_sniper':
+      return 'sniper';
+    case 'trust_heavy':
+      return 'scar';
+    case 'trust_smg':
+    case 'rappel_commando':
+      return 'mp5';
+    default:
+      return 'mp5';
+  }
+}
+
 export function createCharacterModel(
   scene: Scene,
   assets: AssetRegistry,
@@ -80,303 +118,140 @@ export function createCharacterModel(
   const isSuited = archetype === 'trust_smg';
   const isCommando = archetype === 'rappel_commando';
 
-  const baseArmorMat = isHeavy
-    ? lib.getMaterial('trust_armor_heavy')
-    : isSuited
-      ? lib.getMaterial('trust_suit_navy')
-      : lib.getMaterial('trust_armor_dark');
+  // Use the real Vanguard armored soldier GLB (diffuse + normal armor plates + real death clips)
+  // across all Trust archetypes with distinct military armor & glowing visor styling for a cohesive
+  // AAA military look (falling back to trust_operative only if trust_trooper is unavailable).
+  const preferredModelKey = assets.hasModelContainer('trust_trooper')
+    ? 'trust_trooper'
+    : 'trust_operative';
 
-  // Clone a lightweight per-instance accent material only if custom color or hit-flash is needed
-  const torsoMat = baseArmorMat.clone(`char_${entityId}_armor`) as PBRMaterial;
-  if (options.armorColorHex) {
-    torsoMat.albedoColor = Color3.FromHexString(options.armorColorHex);
-  }
-  const darkMetal = lib.getMaterial('dark_gunmetal');
-  const steelMat = lib.getMaterial('weapon_steel');
-  const polymerMat = lib.getMaterial('weapon_polymer');
+  const hasRiggedGlb = assets.hasModelContainer(preferredModelKey);
 
-  const visorMat = options.visorColorHex
-    ? (() => {
-        const m = new PBRMaterial(`char_${entityId}_visor`, scene);
-        const c = Color3.FromHexString(options.visorColorHex);
-        m.albedoColor = c.scale(0.5);
-        m.emissiveColor = c;
-        m.emissiveIntensity = 2.4;
-        m.metallic = 0.85;
-        m.roughness = 0.1;
-        return m;
-      })()
+  const visorColor = options.visorColorHex
+    ? Color3.FromHexString(options.visorColorHex)
     : isSniper
-      ? lib.getMaterial('visor_crimson')
+      ? new Color3(1.0, 0.12, 0.16)
       : isHeavy
-        ? lib.getMaterial('visor_amber')
-        : lib.getMaterial('visor_cyan');
+        ? new Color3(1.0, 0.56, 0.1)
+        : isSuited
+          ? new Color3(0.24, 0.58, 1.0)
+          : isCommando
+            ? new Color3(0.26, 0.96, 1.0)
+            : new Color3(0.16, 0.84, 1.0);
 
-  const shirtMat = assets.getOrCreatePBR('trust_agent_shirt', (m) => {
-    m.albedoColor = new Color3(0.86, 0.88, 0.92);
-    m.metallic = 0.02;
-    m.roughness = 0.78;
-  });
+  const armorTint = options.armorColorHex
+    ? Color3.FromHexString(options.armorColorHex)
+    : isHeavy
+      ? new Color3(0.24, 0.26, 0.3)
+      : isSniper
+        ? new Color3(0.18, 0.22, 0.2)
+        : isSuited
+          ? new Color3(0.18, 0.24, 0.36)
+          : isCommando
+            ? new Color3(0.26, 0.33, 0.38)
+            : new Color3(0.42, 0.47, 0.5);
 
-  const skinMat = assets.getOrCreatePBR('trust_agent_skin', (m) => {
-    m.albedoColor = new Color3(0.68, 0.5, 0.4);
-    m.metallic = 0.02;
-    m.roughness = 0.72;
-  });
-
-  const scale = isHeavy ? 1.12 : isSniper ? 0.97 : 1.0;
+  const scale = isHeavy ? 1.1 : isSniper ? 0.98 : isSuited ? 0.97 : 1.0;
 
   const root = new TransformNode(`enemy_${entityId}_root`, scene);
   const bodyPivot = new TransformNode(`enemy_${entityId}_bodyPivot`, scene);
   bodyPivot.parent = root;
   bodyPivot.scaling.setAll(scale);
 
-  const pelvis = new TransformNode(`enemy_${entityId}_pelvis`, scene);
-  pelvis.parent = bodyPivot;
-  pelvis.position = new Vector3(0, 0.92, 0);
-
   const hitboxMeshes: AbstractMesh[] = [];
   const allMeshes: AbstractMesh[] = [];
+  const clonedMaterials: PBRMaterial[] = [];
+  const animationGroups: AnimationGroup[] = [];
 
-  const reg = (m: AbstractMesh, zone?: HitboxZone, mult = 1.0): AbstractMesh => {
-    allMeshes.push(m);
-    if (zone) {
-      tagHitbox(m, entityId, zone, mult);
-      hitboxMeshes.push(m);
-    } else {
-      m.isPickable = false;
-      m.checkCollisions = false;
-    }
-    return m;
-  };
-
-  // --- Pelvis / Tactical Belt ---
-  const hipMesh = reg(
-    MeshBuilder.CreateBox(`enemy_${entityId}_hips`, { width: 0.36, height: 0.16, depth: 0.22 }, scene),
-    'torso',
-    1.0
+  // Invisible precision hitboxes aligned to real ~1.82m human skeleton
+  const headMesh = MeshBuilder.CreateSphere(
+    `enemy_${entityId}_hb_head`,
+    { diameter: 0.3, segments: 10 },
+    scene
   );
-  hipMesh.parent = pelvis;
-  hipMesh.material = darkMetal;
+  headMesh.parent = bodyPivot;
+  headMesh.position = new Vector3(0, 1.62, 0.02);
+  headMesh.isVisible = false;
+  tagHitbox(headMesh, entityId, 'head', headshotMult);
+  hitboxMeshes.push(headMesh);
+  allMeshes.push(headMesh);
 
-  // --- Spine & Armored Torso ---
-  const spine = new TransformNode(`enemy_${entityId}_spine`, scene);
-  spine.parent = pelvis;
-  spine.position = new Vector3(0, 0.08, 0);
-
-  const torsoW = isHeavy ? 0.48 : 0.4;
-  const torsoD = isHeavy ? 0.28 : 0.23;
-  const torsoMesh = reg(
-    MeshBuilder.CreateBox(`enemy_${entityId}_torso`, { width: torsoW, height: 0.52, depth: torsoD }, scene),
-    'torso',
-    1.0
+  const torsoMesh = MeshBuilder.CreateBox(
+    `enemy_${entityId}_hb_torso`,
+    { width: isHeavy ? 0.54 : 0.46, height: 0.66, depth: 0.34 },
+    scene
   );
-  torsoMesh.parent = spine;
-  torsoMesh.position = new Vector3(0, 0.28, 0);
-  torsoMesh.material = torsoMat;
+  torsoMesh.parent = bodyPivot;
+  torsoMesh.position = new Vector3(0, 1.15, 0);
+  torsoMesh.isVisible = false;
+  tagHitbox(torsoMesh, entityId, 'torso', 1.0);
+  hitboxMeshes.push(torsoMesh);
+  allMeshes.push(torsoMesh);
 
-  // Chest plate / tie detail
-  if (isSuited) {
-    const shirtV = reg(
-      MeshBuilder.CreateBox(`enemy_${entityId}_shirt`, { width: 0.14, height: 0.26, depth: 0.02 }, scene)
-    );
-    shirtV.parent = torsoMesh;
-    shirtV.position = new Vector3(0, 0.1, torsoD / 2 + 0.006);
-    shirtV.material = shirtMat;
-
-    const tie = reg(
-      MeshBuilder.CreateBox(`enemy_${entityId}_tie`, { width: 0.04, height: 0.24, depth: 0.024 }, scene)
-    );
-    tie.parent = torsoMesh;
-    tie.position = new Vector3(0, 0.08, torsoD / 2 + 0.01);
-    tie.material = darkMetal;
-  } else {
-    const chestPlate = reg(
-      MeshBuilder.CreateBox(
-        `enemy_${entityId}_chestPlate`,
-        { width: torsoW * 0.88, height: 0.34, depth: torsoD + 0.05 },
-        scene
-      )
-    );
-    chestPlate.parent = torsoMesh;
-    chestPlate.position = new Vector3(0, 0.05, 0.01);
-    chestPlate.material = darkMetal;
-
-    // Glowing Trust tactical chest core bar
-    const chestLed = reg(
-      MeshBuilder.CreateBox(`enemy_${entityId}_chestLed`, { width: 0.12, height: 0.024, depth: 0.02 }, scene)
-    );
-    chestLed.parent = chestPlate;
-    chestLed.position = new Vector3(0, 0.06, (torsoD + 0.05) / 2 + 0.005);
-    chestLed.material = visorMat;
-
-    // Back power pack
-    const backpack = reg(
-      MeshBuilder.CreateBox(`enemy_${entityId}_pack`, { width: 0.28, height: 0.36, depth: 0.12 }, scene)
-    );
-    backpack.parent = torsoMesh;
-    backpack.position = new Vector3(0, 0.04, -(torsoD / 2 + 0.06));
-    backpack.material = darkMetal;
-  }
-
-  // --- Head / Helmet + Glowing Visor (Headshot Hitbox!) ---
-  const headPivot = new TransformNode(`enemy_${entityId}_headPivot`, scene);
-  headPivot.parent = spine;
-  headPivot.position = new Vector3(0, 0.58, 0);
-
-  const headMesh = reg(
-    MeshBuilder.CreateSphere(`enemy_${entityId}_head`, { diameter: 0.27, segments: 14 }, scene),
-    'head',
-    headshotMult
+  const legsMesh = MeshBuilder.CreateBox(
+    `enemy_${entityId}_hb_legs`,
+    { width: 0.44, height: 0.82, depth: 0.32 },
+    scene
   );
-  headMesh.parent = headPivot;
-  headMesh.position = new Vector3(0, 0.13, 0);
-  headMesh.material = isSuited ? skinMat : torsoMat;
+  legsMesh.parent = bodyPivot;
+  legsMesh.position = new Vector3(0, 0.42, 0);
+  legsMesh.isVisible = false;
+  tagHitbox(legsMesh, entityId, 'limb', 0.75);
+  hitboxMeshes.push(legsMesh);
+  allMeshes.push(legsMesh);
 
-  if (isSuited) {
-    // Tactical shades + dark hair cap for suited Trust Agent
-    const hair = reg(
-      MeshBuilder.CreateSphere(`enemy_${entityId}_hair`, { diameter: 0.275, segments: 10 }, scene)
-    );
-    hair.parent = headMesh;
-    hair.position = new Vector3(0, 0.03, -0.01);
-    hair.scaling = new Vector3(1, 0.65, 1);
-    hair.material = polymerMat;
-
-    const shades = reg(
-      MeshBuilder.CreateBox(`enemy_${entityId}_shades`, { width: 0.2, height: 0.052, depth: 0.08 }, scene),
-      'head',
-      headshotMult
-    );
-    shades.parent = headMesh;
-    shades.position = new Vector3(0, 0.02, 0.11);
-    shades.material = visorMat;
-  } else {
-    // Armored Trust Trooper helmet crest + glowing visor strip
-    const helmetShell = reg(
-      MeshBuilder.CreateBox(`enemy_${entityId}_helmet`, { width: 0.27, height: 0.24, depth: 0.29 }, scene),
-      'head',
-      headshotMult
-    );
-    helmetShell.parent = headMesh;
-    helmetShell.position = new Vector3(0, 0.02, -0.01);
-    helmetShell.material = darkMetal;
-
-    const visor = reg(
-      MeshBuilder.CreateBox(`enemy_${entityId}_visor`, { width: 0.22, height: 0.075, depth: 0.06 }, scene),
-      'head',
-      headshotMult
-    );
-    visor.parent = headMesh;
-    visor.position = new Vector3(0, 0.015, 0.13);
-    visor.material = visorMat;
-
-    if (isSniper) {
-      // Mono-lens crimson sniper rangefinder optic
-      const optic = reg(
-        MeshBuilder.CreateCylinder(`enemy_${entityId}_optic`, { diameter: 0.055, height: 0.08, tessellation: 10 }, scene)
-      );
-      optic.rotation.x = Math.PI / 2;
-      optic.parent = headMesh;
-      optic.position = new Vector3(0.06, 0.02, 0.155);
-      optic.material = visorMat;
-    }
-  }
-
-  // --- Articulated Arms + Weapon Grip ---
-  const leftShoulder = new TransformNode(`enemy_${entityId}_lShoulder`, scene);
-  leftShoulder.parent = spine;
-  leftShoulder.position = new Vector3(-(torsoW / 2 + 0.08), 0.48, 0);
-
-  const rightShoulder = new TransformNode(`enemy_${entityId}_rShoulder`, scene);
-  rightShoulder.parent = spine;
-  rightShoulder.position = new Vector3(torsoW / 2 + 0.08, 0.48, 0);
-
-  const buildArm = (side: 'l' | 'r', shoulder: TransformNode): TransformNode => {
-    if (!isSuited) {
-      const pauldron = reg(
-        MeshBuilder.CreateBox(
-          `enemy_${entityId}_${side}Pauldron`,
-          { width: isHeavy ? 0.2 : 0.15, height: 0.15, depth: 0.18 },
-          scene
-        ),
-        'limb',
-        0.75
-      );
-      pauldron.parent = shoulder;
-      pauldron.material = torsoMat;
-    }
-
-    const upperArm = reg(
-      MeshBuilder.CreateCylinder(`enemy_${entityId}_${side}UpperArm`, { diameter: 0.11, height: 0.3, tessellation: 10 }, scene),
-      'limb',
-      0.75
-    );
-    upperArm.parent = shoulder;
-    upperArm.position = new Vector3(0, -0.15, 0);
-    upperArm.material = torsoMat;
-
-    const elbow = new TransformNode(`enemy_${entityId}_${side}Elbow`, scene);
-    elbow.parent = shoulder;
-    elbow.position = new Vector3(0, -0.3, 0);
-
-    const forearm = reg(
-      MeshBuilder.CreateCylinder(`enemy_${entityId}_${side}Forearm`, { diameter: 0.095, height: 0.28, tessellation: 10 }, scene),
-      'limb',
-      0.75
-    );
-    forearm.parent = elbow;
-    forearm.position = new Vector3(0, -0.14, 0);
-    forearm.material = isSuited ? torsoMat : darkMetal;
-
-    const hand = new TransformNode(`enemy_${entityId}_${side}Hand`, scene);
-    hand.parent = elbow;
-    hand.position = new Vector3(0, -0.29, 0);
-
-    const glove = reg(
-      MeshBuilder.CreateBox(`enemy_${entityId}_${side}Glove`, { width: 0.08, height: 0.09, depth: 0.08 }, scene)
-    );
-    glove.parent = hand;
-    glove.material = isSuited ? skinMat : polymerMat;
-
-    return hand;
-  };
-
-  buildArm('l', leftShoulder);
-  const rightHand = buildArm('r', rightShoulder);
-
-  // --- Enemy Held Weapon + Muzzle Anchor + Optional Sniper Laser ---
-  const weaponRoot = new TransformNode(`enemy_${entityId}_weapon`, scene);
-  weaponRoot.parent = rightHand;
-  weaponRoot.position = new Vector3(0, -0.02, 0.16);
-  weaponRoot.rotation = new Vector3(Math.PI / 2, 0, 0);
-
-  const wLen = isSniper ? 0.85 : isHeavy ? 0.65 : isSuited ? 0.42 : 0.56;
-  const gunBody = reg(
-    MeshBuilder.CreateBox(`enemy_${entityId}_gunBody`, { width: 0.06, height: 0.1, depth: wLen }, scene)
-  );
-  gunBody.parent = weaponRoot;
-  gunBody.position = new Vector3(0, 0, wLen * 0.28);
-  gunBody.material = polymerMat;
-
-  const gunBarrel = reg(
-    MeshBuilder.CreateCylinder(`enemy_${entityId}_gunBarrel`, { diameter: 0.032, height: wLen * 0.55, tessellation: 8 }, scene)
-  );
-  gunBarrel.rotation.x = Math.PI / 2;
-  gunBarrel.parent = weaponRoot;
-  gunBarrel.position = new Vector3(0, 0.02, wLen * 0.65);
-  gunBarrel.material = steelMat;
+  // Weapon anchor & muzzle node (stays at crisp 1.0m world scale, tracks character aiming/stance)
+  const weaponAnchor = new TransformNode(`enemy_${entityId}_weaponAnchor`, scene);
+  weaponAnchor.parent = bodyPivot;
+  weaponAnchor.position = new Vector3(0.22, 1.28, 0.24);
 
   const muzzleNode = new TransformNode(`enemy_${entityId}_muzzle`, scene);
-  muzzleNode.parent = weaponRoot;
-  muzzleNode.position = new Vector3(0, 0.02, wLen * 0.95);
+  muzzleNode.parent = weaponAnchor;
+  muzzleNode.position = new Vector3(0, 0.03, isSniper ? 0.72 : 0.48);
+
+  // Instantiate real GLB weapon in the enemy's hands if preloaded
+  const heldWeaponKey = archetypeWeaponId(archetype);
+  let weaponInstRoot: TransformNode | null = null;
+  if (assets.hasModelContainer(heldWeaponKey)) {
+    const wEntries = assets.instantiateModel(heldWeaponKey, `enemy_${entityId}_wpn`, {
+      doNotInstantiate: true,
+      cloneMaterials: false,
+    });
+    if (wEntries && wEntries.rootNodes.length > 0) {
+      const wWrap = new TransformNode(`enemy_${entityId}_wpnWrap`, scene);
+      wWrap.parent = weaponAnchor;
+      const manifestWpn = assets.getManifestModel(heldWeaponKey);
+      wWrap.rotation.y = manifestWpn?.forwardYawRad ?? (heldWeaponKey === 'mp5' || heldWeaponKey === 'sniper' ? Math.PI : 0);
+      wWrap.scaling.setAll(heldWeaponKey === 'scar' ? 0.82 : 0.95);
+      for (const rn of wEntries.rootNodes) {
+        rn.parent = wWrap;
+      }
+      for (const m of wWrap.getChildMeshes(false)) {
+        m.isPickable = false;
+        m.checkCollisions = false;
+        allMeshes.push(m);
+      }
+      weaponInstRoot = wWrap;
+    }
+  } else {
+    const gunFallback = MeshBuilder.CreateBox(
+      `enemy_${entityId}_gunFb`,
+      { width: 0.06, height: 0.1, depth: isSniper ? 0.82 : 0.54 },
+      scene
+    );
+    gunFallback.parent = weaponAnchor;
+    gunFallback.position = new Vector3(0, 0, 0.22);
+    gunFallback.material = lib.getMaterial('weapon_polymer');
+    gunFallback.isPickable = false;
+    allMeshes.push(gunFallback);
+  }
 
   // Sniper crimson laser sight beam
   const laserMat = assets.getOrCreatePBR('sniper_laser_beam', (m) => {
     m.albedoColor = new Color3(1.0, 0.05, 0.08);
     m.emissiveColor = new Color3(1.0, 0.08, 0.12);
     m.emissiveIntensity = 3.0;
-    m.alpha = 0.68;
+    m.alpha = 0.72;
     m.metallic = 0;
     m.roughness = 0.2;
   });
@@ -395,160 +270,272 @@ export function createCharacterModel(
   laserBeam.isVisible = false;
   allMeshes.push(laserBeam);
 
-  // --- Articulated Legs ---
-  const leftHip = new TransformNode(`enemy_${entityId}_lHip`, scene);
-  leftHip.parent = pelvis;
-  leftHip.position = new Vector3(-0.11, -0.04, 0);
+  // Rigged skeletal animation clips & bone trackers
+  let headBoneNode: TransformNode | null = null;
+  let rightHandBoneNode: TransformNode | null = null;
+  let clipIdle: AnimationGroup | null = null;
+  let clipWalk: AnimationGroup | null = null;
+  let clipRun: AnimationGroup | null = null;
+  let clipCrouch: AnimationGroup | null = null;
+  let clipDeath: AnimationGroup | null = null;
+  let activeClip: AnimationGroup | null = null;
+  let hasRealDeathClip = false;
+  let glbModelRoot: TransformNode | null = null;
 
-  const rightHip = new TransformNode(`enemy_${entityId}_rHip`, scene);
-  rightHip.parent = pelvis;
-  rightHip.position = new Vector3(0.11, -0.04, 0);
+  if (hasRiggedGlb) {
+    const entries = assets.instantiateModel(preferredModelKey, `char_${entityId}`, {
+      doNotInstantiate: true,
+      cloneMaterials: true,
+    });
 
-  const buildLeg = (side: 'l' | 'r', hip: TransformNode): TransformNode => {
-    const thigh = reg(
-      MeshBuilder.CreateCylinder(`enemy_${entityId}_${side}Thigh`, { diameter: 0.145, height: 0.44, tessellation: 10 }, scene),
-      'limb',
-      0.75
+    if (entries && entries.rootNodes.length > 0) {
+      const modelWrap = new TransformNode(`enemy_${entityId}_glbWrap`, scene);
+      modelWrap.parent = bodyPivot;
+      const manifestEntry = assets.getManifestModel(preferredModelKey);
+      modelWrap.position.y = manifestEntry?.groundOffsetY ?? 0;
+      modelWrap.rotation.y = manifestEntry?.forwardYawRad ?? 0;
+      modelWrap.scaling.setAll(manifestEntry?.scale ?? 1.0);
+      glbModelRoot = modelWrap;
+
+      for (const rn of entries.rootNodes) {
+        rn.parent = modelWrap;
+      }
+
+      // Style cloned PBR materials for Conduit Trust archetype identity + glowing visors
+      const visualMeshes = modelWrap.getChildMeshes(false);
+      for (const m of visualMeshes) {
+        m.isPickable = false;
+        m.checkCollisions = false;
+        allMeshes.push(m);
+
+        if (m.material instanceof PBRMaterial) {
+          const mat = m.material;
+          if (!clonedMaterials.includes(mat)) {
+            clonedMaterials.push(mat);
+          }
+          const lowerName = mat.name.toLowerCase();
+          mat.environmentIntensity = 1.05;
+
+          if (lowerName.includes('visor')) {
+            // Glowing Trust helmet visor
+            mat.albedoColor = visorColor.scale(0.45);
+            mat.emissiveColor = visorColor.clone();
+            mat.emissiveIntensity = 2.4;
+            mat.metallic = 0.88;
+            mat.roughness = 0.12;
+          } else if (lowerName.includes('joint')) {
+            // Dark charcoal tactical joint undersuit (never bright glowing robot rings)
+            mat.albedoColor = new Color3(0.11, 0.13, 0.17);
+            mat.emissiveColor = Color3.Black();
+            mat.metallic = 0.35;
+            mat.roughness = 0.62;
+          } else {
+            // Armored body tinting while preserving original diffuse + normal maps
+            mat.albedoColor = armorTint.clone();
+            mat.metallic = isHeavy ? 0.55 : isSniper ? 0.36 : 0.44;
+            mat.roughness = isHeavy ? 0.38 : 0.45;
+          }
+        }
+      }
+
+      // Locate Mixamo bones for dynamic hitbox & hand tracking
+      headBoneNode = findBoneTransform(entries.rootNodes, 'head');
+      rightHandBoneNode = findBoneTransform(entries.rootNodes, 'righthand');
+
+      // Register & configure smooth skeletal AnimationGroups
+      for (const ag of entries.animationGroups) {
+        ag.stop();
+        ag.enableBlending = true;
+        ag.blendingSpeed = 0.14;
+        animationGroups.push(ag);
+      }
+
+      clipIdle = findAnimClip(animationGroups, ['soldier_idle', 'idle']);
+      clipWalk = findAnimClip(animationGroups, ['soldier_forward', 'walk']);
+      clipRun = findAnimClip(animationGroups, ['soldier_forward', 'run', 'walk']);
+      clipCrouch = findAnimClip(animationGroups, ['sneak_pose', 'soldier_idle', 'idle']);
+      const deathCandidates =
+        Math.random() > 0.5
+          ? ['soldier_death1', 'soldier_death2']
+          : ['soldier_death2', 'soldier_death1'];
+      clipDeath = findAnimClip(animationGroups, deathCandidates);
+      hasRealDeathClip = clipDeath !== null;
+
+      if (clipIdle) {
+        clipIdle.start(true, 1.0);
+        activeClip = clipIdle;
+      }
+    }
+  } else {
+    // Graceful visual fallback only if GLB containers weren't preloaded
+    const fallbackMat = lib.getMaterial('trust_armor_dark').clone(`fb_${entityId}`) as PBRMaterial;
+    clonedMaterials.push(fallbackMat);
+    const body = MeshBuilder.CreateCylinder(
+      `enemy_${entityId}_fbBody`,
+      { diameterTop: 0.44, diameterBottom: 0.38, height: 1.45, tessellation: 14 },
+      scene
     );
-    thigh.parent = hip;
-    thigh.position = new Vector3(0, -0.22, 0);
-    thigh.material = torsoMat;
+    body.parent = bodyPivot;
+    body.position.y = 0.75;
+    body.material = fallbackMat;
+    body.isPickable = false;
+    allMeshes.push(body);
 
-    const knee = new TransformNode(`enemy_${entityId}_${side}Knee`, scene);
-    knee.parent = hip;
-    knee.position = new Vector3(0, -0.44, 0);
+    const helm = MeshBuilder.CreateSphere(`enemy_${entityId}_fbHelm`, { diameter: 0.28, segments: 12 }, scene);
+    helm.parent = bodyPivot;
+    helm.position.y = 1.62;
+    helm.material = fallbackMat;
+    helm.isPickable = false;
+    allMeshes.push(helm);
+  }
 
-    const shin = reg(
-      MeshBuilder.CreateCylinder(`enemy_${entityId}_${side}Shin`, { diameter: 0.12, height: 0.42, tessellation: 10 }, scene),
-      'limb',
-      0.75
-    );
-    shin.parent = knee;
-    shin.position = new Vector3(0, -0.21, 0);
-    shin.material = darkMetal;
-
-    const boot = reg(
-      MeshBuilder.CreateBox(`enemy_${entityId}_${side}Boot`, { width: 0.12, height: 0.1, depth: 0.24 }, scene)
-    );
-    boot.parent = knee;
-    boot.position = new Vector3(0, -0.42, 0.05);
-    boot.material = polymerMat;
-
-    return knee;
-  };
-
-  const leftKnee = buildLeg('l', leftHip);
-  const rightKnee = buildLeg('r', rightHip);
-
-  // Animation state
-  let walkCycle = Math.random() * Math.PI * 2;
+  // Runtime state
   let hitFlashTimer = 0;
   let deathProgress = 0;
   let isDead = false;
-  let deathFallAxis = -1; // falls backward by default
+  let idleTime = Math.random() * Math.PI * 2;
+  const savedEmissives = new Map<PBRMaterial, Color3>();
+  for (const m of clonedMaterials) {
+    savedEmissives.set(m, m.emissiveColor.clone());
+  }
+
+  const switchClip = (target: AnimationGroup | null, loop = true, speedRatio = 1.0) => {
+    if (!target || target === activeClip) {
+      if (target && Math.abs(target.speedRatio - speedRatio) > 0.05) {
+        target.speedRatio = speedRatio;
+      }
+      return;
+    }
+    if (activeClip) {
+      activeClip.stop();
+    }
+    target.start(loop, speedRatio);
+    activeClip = target;
+  };
+
+  const syncTrackersFromSkeleton = () => {
+    if (!headBoneNode && !rightHandBoneNode) return;
+    root.computeWorldMatrix(true);
+    const invRoot = root.getWorldMatrix().clone().invert();
+
+    if (headBoneNode && !isDead) {
+      headBoneNode.computeWorldMatrix(true);
+      const localHead = Vector3.TransformCoordinates(headBoneNode.getAbsolutePosition(), invRoot);
+      if (Number.isFinite(localHead.y) && localHead.y > 0.4 && localHead.y < 2.2) {
+        headMesh.position.set(localHead.x / scale, (localHead.y + 0.06) / scale, localHead.z / scale);
+      }
+    }
+
+    if (rightHandBoneNode && !isDead) {
+      rightHandBoneNode.computeWorldMatrix(true);
+      const localHand = Vector3.TransformCoordinates(rightHandBoneNode.getAbsolutePosition(), invRoot);
+      if (Number.isFinite(localHand.y) && localHand.y > 0.3 && localHand.y < 2.0) {
+        weaponAnchor.position.set(
+          localHand.x / scale,
+          localHand.y / scale,
+          Math.max(0.18, localHand.z / scale + 0.14)
+        );
+      }
+    }
+  };
 
   const updateAnimation = (dt: number, pose: CharacterPose, moveSpeed = 3.2) => {
-    // Hit emissive flash decay
+    idleTime += dt;
+
+    // Hit flash emissive pulse on body armor materials
     if (hitFlashTimer > 0) {
       hitFlashTimer = Math.max(0, hitFlashTimer - dt);
       const t = hitFlashTimer / 0.14;
-      torsoMat.emissiveColor = new Color3(0.95 * t, 0.18 * t, 0.1 * t);
-    } else if (torsoMat.emissiveColor.r > 0.001) {
-      torsoMat.emissiveColor = Color3.Black();
+      for (const mat of clonedMaterials) {
+        if (!mat.name.toLowerCase().includes('visor')) {
+          const base = savedEmissives.get(mat) ?? Color3.Black();
+          mat.emissiveColor.set(
+            base.r + 0.95 * t,
+            base.g + 0.18 * t,
+            base.b + 0.1 * t
+          );
+        }
+      }
+    } else {
+      for (const mat of clonedMaterials) {
+        const base = savedEmissives.get(mat);
+        if (base && !mat.emissiveColor.equalsWithEpsilon(base, 0.002)) {
+          mat.emissiveColor.copyFrom(base);
+        }
+      }
     }
 
     if (pose === 'dead' || isDead) {
       isDead = true;
       laserBeam.isVisible = false;
-      deathProgress = Math.min(1, deathProgress + dt * 3.4);
-      const ease = 1 - Math.pow(1 - deathProgress, 3);
-      bodyPivot.rotation.x = deathFallAxis * (Math.PI / 2 - 0.06) * ease;
-      bodyPivot.position.y = -0.14 * ease;
-      leftShoulder.rotation.x = -0.5 * ease;
-      rightShoulder.rotation.x = -0.4 * ease;
+      deathProgress = Math.min(1, deathProgress + dt * 2.8);
+
+      if (hasRealDeathClip && clipDeath) {
+        switchClip(clipDeath, false, 1.15);
+        // Drop weapon neatly to ground during death clip
+        weaponAnchor.position.y = Math.max(0.1, weaponAnchor.position.y - dt * 2.2);
+        weaponAnchor.rotation.z = Math.min(Math.PI / 2, weaponAnchor.rotation.z + dt * 3.0);
+      } else {
+        // Clean grounded collapse for models without dedicated death clip (trust_operative)
+        const ease = 1 - Math.pow(1 - deathProgress, 3);
+        bodyPivot.rotation.x = -(Math.PI / 2 - 0.05) * ease;
+        bodyPivot.position.y = 0.14 * ease;
+        weaponAnchor.position.y = 1.28 * (1 - ease * 0.85);
+      }
       return;
     }
 
-    const lerpRate = Math.min(1, dt * 12);
-
-    if (pose === 'walk' || pose === 'run') {
-      const rate = pose === 'run' ? moveSpeed * 2.4 : moveSpeed * 1.8;
-      walkCycle += dt * rate;
-      const swing = Math.sin(walkCycle) * (pose === 'run' ? 0.65 : 0.42);
-      leftHip.rotation.x = swing;
-      rightHip.rotation.x = -swing;
-      leftKnee.rotation.x = Math.max(0, -swing) * 0.75;
-      rightKnee.rotation.x = Math.max(0, swing) * 0.75;
-      pelvis.position.y = 0.92 + Math.abs(Math.cos(walkCycle)) * 0.04;
-      spine.rotation.x += ((pose === 'run' ? 0.14 : 0.06) - spine.rotation.x) * lerpRate;
-      rightShoulder.rotation.x += (-1.25 - rightShoulder.rotation.x) * lerpRate;
-      leftShoulder.rotation.x += (-0.95 - leftShoulder.rotation.x) * lerpRate;
-      leftShoulder.rotation.z += (0.22 - leftShoulder.rotation.z) * lerpRate;
-    } else if (pose === 'aim') {
-      walkCycle += dt * 1.5;
-      pelvis.position.y += (0.9 - pelvis.position.y) * lerpRate;
-      leftHip.rotation.x += (-0.12 - leftHip.rotation.x) * lerpRate;
-      rightHip.rotation.x += (0.14 - rightHip.rotation.x) * lerpRate;
-      leftKnee.rotation.x += (0.12 - leftKnee.rotation.x) * lerpRate;
-      rightKnee.rotation.x += (0.05 - rightKnee.rotation.x) * lerpRate;
-      spine.rotation.x += (0.08 - spine.rotation.x) * lerpRate;
-      // Raise weapon forward towards target
-      rightShoulder.rotation.x += (-Math.PI / 2 + 0.06 - rightShoulder.rotation.x) * lerpRate;
-      leftShoulder.rotation.x += (-Math.PI / 2 + 0.25 - leftShoulder.rotation.x) * lerpRate;
-      leftShoulder.rotation.z += (0.35 - leftShoulder.rotation.z) * lerpRate;
+    // Pose-driven skeletal AnimationGroup selection
+    if (pose === 'run') {
+      switchClip(clipRun ?? clipWalk ?? clipIdle, true, Math.max(0.85, moveSpeed / 3.4));
+      bodyPivot.position.y = 0;
+      weaponAnchor.rotation.x = 0.08;
+    } else if (pose === 'walk') {
+      switchClip(clipWalk ?? clipIdle, true, Math.max(0.75, moveSpeed / 3.0));
+      bodyPivot.position.y = 0;
+      weaponAnchor.rotation.x = 0.04;
     } else if (pose === 'crouch') {
-      pelvis.position.y += (0.58 - pelvis.position.y) * lerpRate;
-      leftHip.rotation.x += (-0.9 - leftHip.rotation.x) * lerpRate;
-      rightHip.rotation.x += (-0.75 - rightHip.rotation.x) * lerpRate;
-      leftKnee.rotation.x += (1.25 - leftKnee.rotation.x) * lerpRate;
-      rightKnee.rotation.x += (1.1 - rightKnee.rotation.x) * lerpRate;
-      spine.rotation.x += (0.24 - spine.rotation.x) * lerpRate;
-      rightShoulder.rotation.x += (-1.3 - rightShoulder.rotation.x) * lerpRate;
-      leftShoulder.rotation.x += (-1.1 - leftShoulder.rotation.x) * lerpRate;
+      switchClip(clipCrouch ?? clipIdle, true, 0.85);
+      bodyPivot.position.y = clipCrouch === clipIdle ? -0.32 : 0;
+      weaponAnchor.rotation.x = 0;
+    } else if (pose === 'aim') {
+      switchClip(clipIdle, true, 0.9);
+      bodyPivot.position.y = 0;
+      weaponAnchor.rotation.x = Math.sin(idleTime * 2.0) * 0.015;
     } else if (pose === 'stagger') {
-      spine.rotation.x += (-0.38 - spine.rotation.x) * lerpRate;
-      rightShoulder.rotation.x += (-0.4 - rightShoulder.rotation.x) * lerpRate;
-      leftShoulder.rotation.x += (-0.5 - leftShoulder.rotation.x) * lerpRate;
+      switchClip(clipIdle, true, 0.5);
+      bodyPivot.rotation.x = -0.18 * Math.sin(idleTime * 14);
     } else if (pose === 'rappel') {
-      pelvis.position.y += (0.86 - pelvis.position.y) * lerpRate;
-      leftHip.rotation.x += (-0.55 - leftHip.rotation.x) * lerpRate;
-      rightHip.rotation.x += (-0.35 - rightHip.rotation.x) * lerpRate;
-      leftKnee.rotation.x += (0.85 - leftKnee.rotation.x) * lerpRate;
-      rightKnee.rotation.x += (0.65 - rightKnee.rotation.x) * lerpRate;
-      rightShoulder.rotation.x += (-1.45 - rightShoulder.rotation.x) * lerpRate;
-      leftShoulder.rotation.x += (-2.2 - leftShoulder.rotation.x) * lerpRate;
+      switchClip(clipCrouch ?? clipIdle, true, 0.7);
+      bodyPivot.position.y = 0;
     } else {
-      // Idle breathing
-      walkCycle += dt * 1.8;
-      pelvis.position.y += (0.92 + Math.sin(walkCycle) * 0.012 - pelvis.position.y) * lerpRate;
-      leftHip.rotation.x *= 1 - lerpRate;
-      rightHip.rotation.x *= 1 - lerpRate;
-      leftKnee.rotation.x *= 1 - lerpRate;
-      rightKnee.rotation.x *= 1 - lerpRate;
-      spine.rotation.x *= 1 - lerpRate;
-      rightShoulder.rotation.x += (-1.05 - rightShoulder.rotation.x) * lerpRate;
-      leftShoulder.rotation.x += (-0.85 - leftShoulder.rotation.x) * lerpRate;
-      leftShoulder.rotation.z += (0.2 - leftShoulder.rotation.z) * lerpRate;
+      switchClip(clipIdle, true, 1.0);
+      bodyPivot.position.y = 0;
+      bodyPivot.rotation.x *= Math.max(0, 1 - dt * 10);
+      weaponAnchor.rotation.x = 0.12;
     }
+
+    syncTrackersFromSkeleton();
   };
 
   const triggerHitFlash = () => {
     hitFlashTimer = 0.14;
   };
 
-  const triggerDeath = (knockbackDir?: Vector3) => {
+  const triggerDeath = (_knockbackDir?: Vector3) => {
     isDead = true;
     deathProgress = 0;
-    if (knockbackDir && knockbackDir.z < 0) {
-      deathFallAxis = -1;
-    } else {
-      deathFallAxis = -1;
-    }
-    // Disable hitboxes on death so dead bodies don't block player bullets
     for (const m of hitboxMeshes) {
       m.isPickable = false;
     }
     laserBeam.isVisible = false;
+    if (hasRealDeathClip && clipDeath) {
+      switchClip(clipDeath, false, 1.15);
+    } else {
+      for (const ag of animationGroups) {
+        ag.stop();
+      }
+    }
   };
 
   const setLaserSight = (enabled: boolean, length = 32) => {
@@ -572,19 +559,38 @@ export function createCharacterModel(
   const setVisible = (visible: boolean) => {
     root.setEnabled(visible);
     for (const m of allMeshes) {
-      m.isVisible = visible && (m !== laserBeam ? true : laserBeam.isVisible);
+      if (hitboxMeshes.includes(m)) {
+        m.isVisible = false; // Hitboxes stay invisible
+      } else if (m === laserBeam) {
+        m.isVisible = visible && laserBeam.isVisible;
+      } else {
+        m.isVisible = visible;
+      }
     }
   };
 
   const dispose = () => {
-    torsoMat.dispose(false, false);
-    if (options.visorColorHex) {
-      visorMat.dispose(false, false);
+    for (const ag of animationGroups) {
+      ag.stop();
+      ag.dispose();
     }
+    animationGroups.length = 0;
+
+    // Dispose meshes & transform hierarchies BEFORE cloned materials to avoid WebGL dangling shader/program warnings
     for (const m of allMeshes) {
-      m.dispose(false, false);
+      if (!m.isDisposed()) {
+        m.material = null;
+        m.dispose(false, false);
+      }
     }
+    weaponInstRoot?.dispose(false, true);
+    glbModelRoot?.dispose(false, true);
     root.dispose(false, true);
+
+    for (const mat of clonedMaterials) {
+      mat.dispose(false, false);
+    }
+    clonedMaterials.length = 0;
   };
 
   return {

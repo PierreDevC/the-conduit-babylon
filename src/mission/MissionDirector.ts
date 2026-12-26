@@ -701,8 +701,8 @@ export class MissionDirector implements IMissionSubsystem {
       if (door.locked) {
         if (dist < 3.2) {
           this.doorInteractPrompt = door.requiresAseId
-            ? 'Locked — Scan Security Node with ASE [E] or clear hostiles'
-            : 'Locked — Clear hostiles to unlock security door';
+            ? 'LOCKED: Scan Security Node with ASE [E] or eliminate hostiles'
+            : 'LOCKED: Eliminate hostiles to open security door';
         }
         continue;
       }

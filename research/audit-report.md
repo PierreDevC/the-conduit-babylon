@@ -94,3 +94,34 @@ Verified from `public/assets/extracted/text/mission2-dialogue.json` (ROM) & `gam
 
 - **Default / Production Build (GitHub + Cloudflare Workers):** 100% procedural Babylon.js PBR materials/meshes (`src/assets/`, #29) and procedural Web Audio synthesizer (`src/audio/`, #30). Zero copyrighted retail Wii binaries in git or `dist/`.
 - **Optional Local-Only Extracted Audio:** `public/assets/extracted/audio/` (49 verified MP3s, gitignored) is available strictly for local personal testing behind graceful 404 fallback; disabled by default in production builds so deployed browsers log **0 network 404s**.
+
+---
+
+## 4. Phase 2 Audit Addendum: AAA 3D Assets, Photographic PBR, IBL & 1-to-1 Conduit UI Reference
+
+**Phase 2 Verdict:** **PASS (0 ERRORS ACROSS ALL 37 PUBLIC ASSETS & BOTH UI SPECS)**
+
+### 4.1 Real 3D Models, Photographic PBR & IBL Audit (`@model-hunter`, #65)
+
+Programmatically verified every file referenced in [public/models/manifest.json](file:///Volumes/crucial/TheConduit/public/models/manifest.json) against `src/core/AssetRegistry.ts` (`preloadFromManifest`):
+
+| Category | Verified Count | Total Size | License | Binary & Schema Verification |
+| --- | ---: | ---: | --- | --- |
+| **Prefiltered IBL `.env`** | 2 (`airport_sunset`, `airport_interior`) | 1.16 MB | CC-BY 4.0 (BabylonJS/Assets) | Valid Babylon `.env` magic (`86168796f6d69636`) + version JSON header; `airport_sunset.env` auto-loaded as `scene_ibl` (`intensity: 0.85`). |
+| **Photographic PBR Sets** | 7 sets (21 JPGs) | 5.23 MB | CC0 1.0 (Poly Haven) | All 21 files verified `FF D8 FF` JPEG `1024x1024` (`albedo`, `normal`, `arm` for `airport_terrazzo`, `airport_concrete`, `brushed_metal`, `airport_carpet`, `metro_tile`, `dark_metal`, `wood_panel`). Exact byte-size match. |
+| **Rigged Characters (`.glb`)** | 2 (`trust_trooper`, `trust_operative`) | 5.79 MB | MIT (`Mugen87/dive`, `mrdoob/three.js`) | Valid glTF 2.0 binary headers, 1 skin each, all declared Mixamo bones (`rightHandBone`, `headBone`), materials (`Vanguard_VisorMat`/`VanguardBodyMat`), and animation clips (`8` on `trust_trooper`, `7` on `trust_operative`) verified present in GLB JSON. |
+| **Firearms (`.glb`)** | 6 (`usp45`, `mp5`, `scar`, `shotgun`, `sniper`, `deatomizer`) | 2.53 MB | CC0 1.0 / MIT | Valid glTF 2.0 binary headers, all meshes & rigged weapon bones (`Slide`, `Bolt`, `Magazine`, `Trigger`, `Attach_Scope`) verified present; exact `forwardYawRad` (`PI` on `usp45`/`mp5`/`sniper`, `0` on `scar`/`shotgun`/`deatomizer`) documented. |
+| **Airport & Industrial Props (`.glb`)** | 6 (`gas_canister`, `tactical_crate`, `airport_chair`, `luggage_suitcase`, `fire_extinguisher`, `health_pack`) | 2.71 MB | CC0 1.0 (Poly Haven) / MIT | Valid glTF 2.0 binary headers, embedded textures, scale-to-meters & `groundOffsetY` verified. |
+| **TOTAL PUBLIC ASSETS** | **37 files** (+ `manifest.json`) | **17.42 MB** | **100% CC0 / MIT / CC-BY 4.0** | **0 missing files, 0 size mismatches, 0 orphaned files, largest file 2.99 MB (< 10 MB Cloudflare limit), 0 copyrighted ROM binaries in `public/`.** |
+
+**Critical Babylon.js Integration Notes for `@assets-vfx`, `@level-builder`, `@enemies-mission`:**
+- **Poly Haven ARM Packing (`arm.jpg`):** Channels are `R = AO`, `G = Roughness`, `B = Metallic`. Wire on `PBRMaterial` with `useAmbientOcclusionFromMetallicTextureRed = true`, `useRoughnessFromMetallicTextureGreen = true`, `useMetallicFromMetallicTextureBlue = true`, `useRoughnessFromMetallicTextureAlpha = false`.
+- **Rigged Character Animation Clips:**
+  - `trust_trooper`: `soldier_idle`, `soldier_forward`, `soldier_backward`, `soldier_left`, `soldier_right`, `soldier_death1`, `soldier_death2`, `soldier_tpose` (hand bone: `Armature_mixamorig:RightHand`, head: `Armature_mixamorig:Head`).
+  - `trust_operative`: `idle`, `walk`, `run`, `sneak_pose`, `agree`, `headShake`, `sad_pose` (hand bone: `mixamorig:RightHand`, head: `mixamorig:Head`).
+
+### 4.2 1-to-1 Conduit UI Reference Audit (`@video-analyst` #61, `@rom-analyst` #63)
+
+- [research/ui-reference/ui-blueprint.md](file:///Volumes/crucial/TheConduit/research/ui-reference/ui-blueprint.md): Verified **0 em-dashes**, **0 en-dashes**, **0 Wii deadzone settings**, **0 Main Menu bottom controls legend**, and all 14 `1280x720` reference PNGs (`ref_01`..`ref_13`, `ref_04a`) exist and visually match the documented slanted circuit-rail geometry, hex honeycomb strips, metallic serif `THE CONDUIT` wordmark + cipher band, and beveled HUD capsules.
+- [research/ui-reference/rom-ui/rom-ui-spec.md](file:///Volumes/crucial/TheConduit/research/ui-reference/rom-ui/rom-ui-spec.md): Verified **0 em-dashes**, **0 en-dashes**, 18 decoded ROM reference PNGs strictly gitignored under `research/ui-reference/rom-ui/` (never shipped to `public/`), providing exact retail Scaleform `Modaerne` typography cues and 3-state brushed metallic slate-blue / burnt amber-orange chrome hex values.
+- **Gitignore Action Item (`@architect`):** Add `research/ui-reference/*.png` to `.gitignore` alongside `research/ui-reference/rom-ui/` so the 14 video capture PNGs (~6.5 MB) stay local-only while `ui-blueprint.md` remains tracked.

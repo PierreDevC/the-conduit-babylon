@@ -1,5 +1,7 @@
 export { AimSystem } from './AimSystem';
 export type { ScreenShakeState } from './AimSystem';
+export { GamepadInput } from './GamepadInput';
+export type { GamepadSnapshot } from './GamepadInput';
 export { PlayerHealth } from './PlayerHealth';
 export type { CheckpointState } from './PlayerHealth';
 export { PlayerController } from './PlayerController';

@@ -1,65 +1,62 @@
-# The Conduit — Reagan National Airport QA Verification Report
+# The Conduit | Reagan National Airport: Phase 2 QA Verification Report
 
-**Status:** **PASS — SIGNED OFF FOR DEPLOYMENT (Round 2)**
-**Date:** 2026-12-25
+**Status:** **PASS — PHASE 2 SIGNED OFF FOR PRODUCTION REDEPLOY (Round 2)**
+**Date:** 2026-12-26
 **Resolution / Environment:** 1280×720, Chromium (Microsoft Edge Headless / ANGLE Metal WebGL2 on Apple M4), Production Bundle (`npx tsc --noEmit && npm run build` served via `vite preview`)
 
 ---
 
 ## 1. Executive Summary
 
-All 4 blocking defects identified in Round 1 were resolved by `@architect`, `@assets-vfx`, `@level-builder`, and `@player-weapons`, and verified in a full Round 2 rebuild and live 1280×720 Chromium WebGL2 playthrough:
+Phase 2 AAA Visual, 1-to-1 *The Conduit* UI, Real GLB Models/PBR/IBL/SSAO2, and Call of Duty FPS Feel Overhaul passed **every single hard-rejection gate** after Round 2 polish fixes from `@assets-vfx`, `@hud-audio`, and `@architect`:
 
 - **TypeScript (`npx tsc --noEmit`):** 0 errors
-- **Production Build (`npm run build`):** 0 errors, 0 warnings (`dist/index.html` 1.76 kB, `index-*.js` 413.06 kB, `babylon-*.js` 5.09 MB)
-- **Browser Console Errors:** **0** (down from 2)
+- **Production Build (`npm run build`):** 0 errors, 0 warnings (`dist/index.html` 1.76 kB, `index-CczE9-wm.js` 486.77 kB, `babylon-BE9NUjLV.js` 5.36 MB)
+- **Browser Console Errors:** **0**
 - **Uncaught Page Exceptions (`pageerror`):** **0**
-- **Failed / 404 Network Requests:** **0**
-- **WebGL / Console Warnings:** **0** (down from 257)
-- **Live Canvas Rendering:** Crisp PBR airport architecture, golden-hour lighting, weapon viewmodels, VFX, and Conduit HUD verified across all 5 visual milestones (`avgLuma` 30.84 on Title Screen, 42.52 in gameplay).
+- **Failed / 404 Network Requests:** **0** (`37/37` assets in `/models/`, `/textures/`, `/env/` loaded HTTP 200)
+- **WebGL / Console Warnings:** **0** (down from 12 in Round 1)
+- **Em-Dash (`—`) Audit (`src/`, `index.html`, live DOM):** **0 found**
+- **Wii Deadzone Audit (`src/`, live DOM):** **0 found** (pure PC Mouse+Keyboard + Gamepad)
+- **Main Menu Bottom Controls Legend Audit:** **0 found** (keybinds live cleanly inside `Settings -> Controls`)
 
 ---
 
-## 2. Round 1 Bug Resolution Verification
+## 2. Phase 2 Round 1 Defect Resolution Verification
 
-| # | Bug | Owner | Verification (Round 2) |
+| # | Round 1 Finding | Owner | Round 2 Verification |
 |---|---|---|---|
-| 1 | 2× Console 404 on `/favicon.ico` | `@architect` | **VERIFIED FIXED** — Inline SVG ASE favicon in `index.html`; 0 404s / 0 console errors. |
-| 2 | `setRenderingAutoClearDepthStencil(1/2, true, false, false)` disabled depth clear & logged 257 WebGL warnings | `@architect` & `@player-weapons` | **VERIFIED FIXED** — Updated to `(true, true, false)` in `GameEngine.ts` & `WeaponManager.ts`; 0 console warnings and clean viewmodel/ASE depth rendering. |
-| 3 | 24 `DynamicTexture.update(false)` calls flipped banners, signs & canister labels upside down | `@assets-vfx` | **VERIFIED FIXED** — Updated to `.update(true)` in `ProceduralTextures.ts` & `VfxManager.ts`; verified upright `AERO-EVAC` banner & signs in `04_ase_scan.png`. |
-| 4 | `tex.update(false)` flipped custom signs, Metro Pylons (`M` as `W`) & sunset sky upside down | `@level-builder` | **VERIFIED FIXED** — Updated to `.update(true)` in `LevelHelpers.ts` & `LevelLighting.ts`; verified upright `DEPARTURES`, `GATE 2`, sunset horizon, and Metro Pylon `M` in `03`/`04`/`05` screenshots. |
+| 1 | Bulky sideways cylinder hands (`vm_lhand`/`vm_lsleeve`/`vm_rcuff`) protruding beside MP5 & USP45 GLBs | `@assets-vfx` | **VERIFIED FIXED** — Clean, uncluttered iron-sight ADS & hipfire silhouette across `p2_03`, `p2_04`, `p2_05`, `p2_06`. |
+| 2 | Bright silver/white `trust_operative` (Xbot) mannequin look clashing with dark Vanguard soldiers | `@assets-vfx` | **VERIFIED FIXED** — All 5 enemy archetypes unified onto dark armored Vanguard `trust_trooper.glb` with distinct armor tints, glowing visors, and real motion-captured animations (`soldier_idle`, `soldier_forward`, `soldier_death1/2`). |
+| 3 | `Settings -> Controls` keybind table clipped after row 4 at 1280×720 | `@hud-audio` | **VERIFIED FIXED** — All 5 sliders + all 12 Keyboard & Mouse bindings + all 12 Gamepad bindings fit cleanly above the fold in `p2_02_settings_controls.png` with zero clipping. |
+| 4 | 12× WebGL `GL_INVALID_VALUE: glGetProgramiv: Program object expected.` warnings during late playthrough | `@architect` & `@assets-vfx` | **VERIFIED FIXED** — Disabled `KHR_parallel_shader_compile` race in `GameEngine.ts`, hardened teardown order, and disposed meshes before cloned materials in `CharacterModels.ts`; **0 WebGL warnings** across full playthrough. |
 
 ---
 
-## 3. Core Gameplay & Progression Matrix (Round 2)
+## 3. Phase 2 Hard-Gate & Gameplay Verification Matrix
 
-| System / Feature | Result | Verified Evidence |
+| Check | Result | Verified Evidence |
 |---|---|---|
-| Title Screen & Menu Flow | **PASS** | Live 3D Grand Concourse vista renders behind Conduit dossier UI; `Start Mission` transitions cleanly to `playing`. |
-| Movement, Sprint, Jump & Crouch | **PASS** | `WASD` displacement verified; Jump `1.097m → 1.758m → 1.097m`; Crouch toggle `1.685m → 1.027m → 1.683m`. |
-| Escalator Descent (`escalator_corridor`) | **PASS** | Continuous sprint down escalator lane (`X = -2.3`) descended smoothly from `(Z=125, Y=0)` to `(Z=154.69, Y=-7.0)` with zero snagging. |
-| Dual Aiming (PC + Wii Deadzone) | **PASS** | PC mouse-look and runtime `wii-deadzone` toggle verified (reticle deflects cleanly to `{x: 0.216, y: -0.072}`). |
-| Weapons, Ballistics, Reload & Grenades | **PASS** | USP45 firing (`18 → 17`), real raycast torso hit (`28 dmg`, `combat:hit_confirmed`), reload (`18/88`), MP5KA4 switch (`32/128`), frag grenade throw & detonation (`3 → 2`, `combat:explosion`). |
-| Explosive Canisters | **PASS** | `canister_sec_1` detonates under gunfire (`radius: 6.5m, damage: 140`), emitting blast VFX/audio and damaging nearby enemies. |
-| All-Seeing Eye (ASE) Scanner | **PASS** | `E` activates gyro viewmodel + volumetric scan cone + lock-on HUD; scanning `ase_disk_1` completes (`1/3` Trust Data Disks). |
-| Enemy AI & 7-Beat Mission Progression | **PASS** | Metal detector alarm triggers Wave 1 (4) → clears & opens `door_security_exit` → Ticket Hall Wave 2 (4) → opens `door_ticket_exit` → Main Concourse Wave 3A (6, incl. balcony snipers) + Wave 3B Rappel Squad (+4) → opens `door_concourse_exit` → Escalator Wave 4 → Metro Wave 5 (5) → Board Forward Metro Car → explosion climax → `victory` screen (26 hostiles neutralized). |
-| Health Pickups | **PASS** | Damaged player (`55 HP`) collecting `pk_metro_health` (`health_large`, +50) healed cleanly to `100 HP`. |
-| Pause, Game Over & Full Restart | **PASS** | `ESC` toggles `paused`/`playing`; lethal damage enters `gameover`; `game:restart_requested` cleanly resets position, HP (`100`), stats (`0`), doors (`closed`), and canisters (`intact`). |
+| 1-to-1 Retail *The Conduit* Main Menu | **PASS** | Compared directly against `research/ui-reference/ref_05_main_menu.png`: rotating ASE technical blueprint reticle, slanted hex-honeycomb circuit rails (`Campaign`, `Mission Briefing`, `Settings`), metallic silver `THE CONDUIT` serif wordmark + blue cipher bar, single clean bottom-left description line (`p2_01_main_menu.png`). |
+| 1-to-1 Conduit HUD & Settings | **PASS** | Top-left beveled emerald HP + split active/reserve grenade tray; top-right beveled weapon silhouette + 7-segment `MAG/RESERVE` + docked secondary weapon slot; clean `Settings -> Controls` PC + Gamepad layout (`p2_02`..`p2_06`). |
+| Real 3D `.glb` Models, Poly Haven PBR, IBL & SSAO2 | **PASS** | `14/14` `.glb` containers loaded (`trust_trooper`, `trust_operative`, 6 firearms, 6 props); `airport_terrazzo/albedo.jpg` + clearcoat verified; `./env/airport_sunset.env` (`intensity: 0.85`); `SSAO2RenderingPipeline` active; real-time Main Concourse `MirrorTexture` floor reflection + diagonal sunset god-ray shafts. |
+| CoD Movement, Tactical Sprint & Escalator Glide | **PASS** | Tactical sprint triggers `sprintProgress: 1` and dynamic `+7°` FOV kick (`75° -> 82°`); continuous sprint down escalator lane (`X = -2.3`) smoothly descends `(Z=125, Y=0) -> (Z=151.66, Y=-7.0)` with zero snagging. |
+| CoD Iron-Sight ADS, Multi-Stage Reload & Shell Ejection | **PASS** | `RMB` reaches `adsProgress: 1`, zooms FOV `75° -> 54°`, fades hipfire crosshair to `opacity: 0`; firing emits `muzzle_flash`, `tracer`, `gunsmoke`, tumbling brass `shell_eject` + `shell_casing` audio; `R` sequences `reload_mag_out -> reload_mag_in -> reload_bolt_rack -> reload_complete`. |
+| Rigged GLB Enemies, Pickups & Full 7-Beat Progression | **PASS** | Active Mixamo skeletons (`skeletons: 10`), aligned head hitboxes, live playing `AnimationGroup`s, `pk_metro_health` heals `55 -> 94+ HP`, all 7 beats clear (`26` kills) through Metro train boarding & climax to `victory` screen with 0 em-dashes. |
 
 ---
 
-## 4. Visual Verification Milestones (1280×720 Full-Window)
+## 4. Phase 2 Visual Verification Milestones (1280×720 Full-Window)
 
-1. **Title Screen:** `01_title_screen.png` — Crisp typography, buttons, control strip, and live 3D National Hall background.
-2. **Airport Security Checkpoint:** `02_security_checkpoint.png` — Red alarm metal detector arches, Trust ambush, MP5 viewmodel, Conduit visor HUD, radar, and John Adams comms.
-3. **Main Concourse Combat:** `03_main_concourse_combat.png` — Vaulted National Hall trusses, American flag, `GATE 2` header, sunset tarmac vista, explosive canisters, rappel squad & balcony sniper callout.
-4. **All-Seeing Eye (ASE) Scan:** `04_ase_scan.png` — Upright `DEPARTURES` & `AERO-EVAC` signage, volumetric cyan ASE beam, lock-on progress reticle (`70%`), and zero HUD overlap.
-5. **Underground D.C. Metro Station:** `05_metro_station.png` — Coffered concrete barrel vault, terracotta platform, amber curb lights, upright `M` Red Line pylon, WMATA evacuation train, health pack, and active combat.
-
-*Non-blocking polish note:* On double-sided freestanding backlit ad kiosks (`createBacklitAdKiosk` in `src/level/LevelHelpers.ts`), the `-Z` rear plane face (`rotation.y = Math.PI` with `backFaceCulling = false`) horizontally mirrors poster text when viewed from the south side; cosmetic only and does not impact gameplay or clarity.
+1. **Main Menu:** `p2_01_main_menu.png` — 1-to-1 *The Conduit* Main Menu over live Reagan National Grand Concourse.
+2. **Settings (Controls):** `p2_02_settings_controls.png` — Console Settings Controls tab with full PC & Gamepad bindings above the fold.
+3. **Arrival Lobby:** `p2_03_arrival_lobby.png` — Photographic Poly Haven PBR terrazzo & concrete, walnut trim, upright airport signage, USP45 GLB, and 1-to-1 HUD.
+4. **Security Firefight (ADS):** `p2_04_security_firefight_ads.png` — True iron-sight MP5 GLB ADS, faded crosshair, volumetric muzzle flash, mid-air brass shell casing, and dark armored Vanguard soldiers.
+5. **Main Concourse:** `p2_05_main_concourse.png` — Diagonal golden-hour sunset light shafts, glossy reflected floor, hanging American flag, propane canisters, and rappelling Vanguard commandos.
+6. **Metro Station:** `p2_06_metro_station.png` — Waffle-coffered barrel vault, Poly Haven Metro tile floor, flush amber curb lights, upright `M` pylon, armored operatives, health pack GLB, and WMATA evacuation train.
 
 ---
 
 ## 5. Sign-Off
 
-**QA Verdict: APPROVED FOR PRODUCTION DEPLOYMENT.** Build is verified clean (`0` errors, `0` warnings, `0` 404s) and cleared for `@devops-deployer` GitHub push and Cloudflare Workers deployment.
+**QA Verdict: PHASE 2 APPROVED FOR GITHUB PUSH & CLOUDFLARE WORKERS REDEPLOY.** Cleared for `@devops-deployer` and `@coordinator`.

@@ -1,0 +1,499 @@
+{
+  "version": "2.0.0",
+  "coordinateSystem": {
+    "gltfNative": "right-handed Y-up meters",
+    "babylonNotes": "Babylon GLTFFileLoader creates __root__ with rotY(PI) and scale(1,1,-1), mapping glTF (x,y,z) to Babylon (-x,y,+z). forwardYawRad is the extra Y rotation to align the asset forward axis with Babylon +Z."
+  },
+  "environment": [
+    {
+      "key": "airport_sunset",
+      "path": "/env/airport_sunset.env",
+      "format": "env",
+      "intensity": 0.85,
+      "bytes": 1009720,
+      "license": "CC-BY 4.0 (BabylonJS/Assets, prefiltered from Poly Haven CC0 san_giuseppe_bridge HDRI)",
+      "source": "https://raw.githubusercontent.com/BabylonJS/Assets/master/environments/sanGiuseppeBridge.env"
+    },
+    {
+      "key": "airport_interior",
+      "path": "/env/airport_interior.env",
+      "format": "env",
+      "intensity": 0.75,
+      "bytes": 205260,
+      "license": "CC-BY 4.0 (BabylonJS/Assets)",
+      "source": "https://raw.githubusercontent.com/BabylonJS/Assets/master/environments/studio.env"
+    }
+  ],
+  "pbr": {
+    "airport_terrazzo": {
+      "key": "airport_terrazzo",
+      "albedo": "/textures/pbr/airport_terrazzo/albedo.jpg",
+      "normal": "/textures/pbr/airport_terrazzo/normal.jpg",
+      "arm": "/textures/pbr/airport_terrazzo/arm.jpg",
+      "resolution": "1024x1024",
+      "armChannels": {
+        "r": "ao",
+        "g": "roughness",
+        "b": "metallic"
+      },
+      "tileSizeMeters": 2.4,
+      "bytes": 775528,
+      "license": "CC0 1.0",
+      "source": "https://polyhaven.com/a/terrazzo_tiles"
+    },
+    "airport_concrete": {
+      "key": "airport_concrete",
+      "albedo": "/textures/pbr/airport_concrete/albedo.jpg",
+      "normal": "/textures/pbr/airport_concrete/normal.jpg",
+      "arm": "/textures/pbr/airport_concrete/arm.jpg",
+      "resolution": "1024x1024",
+      "armChannels": {
+        "r": "ao",
+        "g": "roughness",
+        "b": "metallic"
+      },
+      "tileSizeMeters": 3.0,
+      "bytes": 628859,
+      "license": "CC0 1.0",
+      "source": "https://polyhaven.com/a/concrete_wall_008"
+    },
+    "brushed_metal": {
+      "key": "brushed_metal",
+      "albedo": "/textures/pbr/brushed_metal/albedo.jpg",
+      "normal": "/textures/pbr/brushed_metal/normal.jpg",
+      "arm": "/textures/pbr/brushed_metal/arm.jpg",
+      "resolution": "1024x1024",
+      "armChannels": {
+        "r": "ao",
+        "g": "roughness",
+        "b": "metallic"
+      },
+      "tileSizeMeters": 1.6,
+      "bytes": 937742,
+      "license": "CC0 1.0",
+      "source": "https://polyhaven.com/a/metal_plate_02"
+    },
+    "airport_carpet": {
+      "key": "airport_carpet",
+      "albedo": "/textures/pbr/airport_carpet/albedo.jpg",
+      "normal": "/textures/pbr/airport_carpet/normal.jpg",
+      "arm": "/textures/pbr/airport_carpet/arm.jpg",
+      "resolution": "1024x1024",
+      "armChannels": {
+        "r": "ao",
+        "g": "roughness",
+        "b": "metallic"
+      },
+      "tileSizeMeters": 2.0,
+      "bytes": 1486321,
+      "license": "CC0 1.0",
+      "source": "https://polyhaven.com/a/dirty_carpet"
+    },
+    "metro_tile": {
+      "key": "metro_tile",
+      "albedo": "/textures/pbr/metro_tile/albedo.jpg",
+      "normal": "/textures/pbr/metro_tile/normal.jpg",
+      "arm": "/textures/pbr/metro_tile/arm.jpg",
+      "resolution": "1024x1024",
+      "armChannels": {
+        "r": "ao",
+        "g": "roughness",
+        "b": "metallic"
+      },
+      "tileSizeMeters": 2.0,
+      "bytes": 574760,
+      "license": "CC0 1.0",
+      "source": "https://polyhaven.com/a/interior_tiles"
+    },
+    "dark_metal": {
+      "key": "dark_metal",
+      "albedo": "/textures/pbr/dark_metal/albedo.jpg",
+      "normal": "/textures/pbr/dark_metal/normal.jpg",
+      "arm": "/textures/pbr/dark_metal/arm.jpg",
+      "resolution": "1024x1024",
+      "armChannels": {
+        "r": "ao",
+        "g": "roughness",
+        "b": "metallic"
+      },
+      "tileSizeMeters": 1.5,
+      "bytes": 489106,
+      "license": "CC0 1.0",
+      "source": "https://polyhaven.com/a/blue_metal_plate"
+    },
+    "wood_panel": {
+      "key": "wood_panel",
+      "albedo": "/textures/pbr/wood_panel/albedo.jpg",
+      "normal": "/textures/pbr/wood_panel/normal.jpg",
+      "arm": "/textures/pbr/wood_panel/arm.jpg",
+      "resolution": "1024x1024",
+      "armChannels": {
+        "r": "ao",
+        "g": "roughness",
+        "b": "metallic"
+      },
+      "tileSizeMeters": 2.0,
+      "bytes": 591456,
+      "license": "CC0 1.0",
+      "source": "https://polyhaven.com/a/american_walnut_veneer"
+    }
+  },
+  "characters": {
+    "trust_trooper": {
+      "key": "trust_trooper",
+      "path": "/models/characters/trust_trooper.glb",
+      "category": "character",
+      "license": "MIT (Mugen87/dive)",
+      "source": "https://raw.githubusercontent.com/Mugen87/dive/master/app/models/soldier.glb",
+      "bytes": 3139020,
+      "scale": 1.0,
+      "groundOffsetY": 0.0,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 1.8479,
+        "height": 1.8322,
+        "depth": 0.4439
+      },
+      "joints": 49,
+      "rightHandBone": "Armature_mixamorig:RightHand",
+      "headBone": "Armature_mixamorig:Head",
+      "materials": [
+        "Vanguard_VisorMat",
+        "VanguardBodyMat"
+      ],
+      "animations": [
+        "soldier_idle",
+        "soldier_forward",
+        "soldier_backward",
+        "soldier_left",
+        "soldier_right",
+        "soldier_death1",
+        "soldier_death2",
+        "soldier_tpose"
+      ],
+      "recommendedRoles": [
+        "trust_trooper",
+        "trust_smg",
+        "trust_heavy",
+        "rappel_commando"
+      ]
+    },
+    "trust_operative": {
+      "key": "trust_operative",
+      "path": "/models/characters/trust_operative.glb",
+      "category": "character",
+      "license": "MIT (mrdoob/three.js)",
+      "source": "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Xbot.glb",
+      "bytes": 2930032,
+      "scale": 1.0,
+      "groundOffsetY": 0.003,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 1.8051,
+        "height": 1.8093,
+        "depth": 0.3207
+      },
+      "joints": 67,
+      "rightHandBone": "mixamorig:RightHand",
+      "headBone": "mixamorig:Head",
+      "materials": [
+        "Beta_Joints_MAT",
+        "asdf1:Beta_HighLimbsGeoSG2"
+      ],
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "sneak_pose",
+        "agree",
+        "headShake",
+        "sad_pose"
+      ],
+      "recommendedRoles": [
+        "balcony_sniper",
+        "trust_heavy"
+      ]
+    }
+  },
+  "weapons": {
+    "usp45": {
+      "key": "usp45",
+      "path": "/models/weapons/usp45.glb",
+      "category": "weapon",
+      "license": "CC0 1.0 (OpenGameArt Flat Guns West via petroulacl/fps-asset-kit)",
+      "source": "https://raw.githubusercontent.com/petroulacl/fps-asset-kit/main/weapons/flat_guns_west/Flat%20Guns%20West/GLB/Pistol_Full_West.glb",
+      "bytes": 158212,
+      "scale": 1.0,
+      "groundOffsetY": 0.1114,
+      "forwardYawRad": 3.141593,
+      "boundingBox": {
+        "width": 0.0306,
+        "height": 0.1508,
+        "depth": 0.2182
+      },
+      "muzzleLocalGltf": [
+        0.0,
+        0.025,
+        -0.138
+      ],
+      "riggedBones": [
+        "Trigger",
+        "Magazine",
+        "Slide",
+        "Slide Release",
+        "Magazine Release",
+        "Hammer",
+        "Attach_Scope",
+        "Attach_Rail.Bottom"
+      ],
+      "animations": []
+    },
+    "mp5": {
+      "key": "mp5",
+      "path": "/models/weapons/mp5.glb",
+      "category": "weapon",
+      "license": "CC0 1.0 (OpenGameArt Flat Guns West via petroulacl/fps-asset-kit)",
+      "source": "https://raw.githubusercontent.com/petroulacl/fps-asset-kit/main/weapons/flat_guns_west/Flat%20Guns%20West/GLB/SMG_Full_West.glb",
+      "bytes": 217848,
+      "scale": 1.0,
+      "groundOffsetY": 0.1816,
+      "forwardYawRad": 3.141593,
+      "boundingBox": {
+        "width": 0.0464,
+        "height": 0.2497,
+        "depth": 0.5608
+      },
+      "muzzleLocalGltf": [
+        0.0,
+        0.031,
+        -0.222
+      ],
+      "riggedBones": [
+        "Trigger",
+        "Selector",
+        "Stock",
+        "Bolt",
+        "Magazine",
+        "Magazine Release",
+        "Bolt Release",
+        "Rear Sights",
+        "Front Sights",
+        "Attach_Scope"
+      ],
+      "animations": []
+    },
+    "scar": {
+      "key": "scar",
+      "path": "/models/weapons/scar.glb",
+      "category": "weapon",
+      "license": "MIT (Mugen87/dive)",
+      "source": "https://raw.githubusercontent.com/Mugen87/dive/master/app/models/assaultRifle_high.glb",
+      "bytes": 879816,
+      "scale": 1.0,
+      "groundOffsetY": 0.2559,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 0.0674,
+        "height": 0.3848,
+        "depth": 0.8091
+      },
+      "muzzleLocalGltf": [
+        0.0,
+        0.026,
+        0.455
+      ],
+      "meshes": [
+        "AssaultRifle",
+        "Devices"
+      ],
+      "animations": []
+    },
+    "shotgun": {
+      "key": "shotgun",
+      "path": "/models/weapons/shotgun.glb",
+      "category": "weapon",
+      "license": "MIT (Mugen87/dive)",
+      "source": "https://raw.githubusercontent.com/Mugen87/dive/master/app/models/shotgun_high.glb",
+      "bytes": 598804,
+      "scale": 1.0,
+      "groundOffsetY": 0.0636,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 0.1219,
+        "height": 0.2239,
+        "depth": 0.6451
+      },
+      "muzzleLocalGltf": [
+        0.0,
+        0.05,
+        0.3
+      ],
+      "animations": []
+    },
+    "sniper": {
+      "key": "sniper",
+      "path": "/models/weapons/sniper.glb",
+      "category": "weapon",
+      "license": "CC0 1.0 (OpenGameArt Flat Guns West via petroulacl/fps-asset-kit)",
+      "source": "https://raw.githubusercontent.com/petroulacl/fps-asset-kit/main/weapons/flat_guns_west/Flat%20Guns%20West/GLB/Sniper_Rifle_West.glb",
+      "bytes": 330160,
+      "scale": 1.0,
+      "groundOffsetY": 0.1392,
+      "forwardYawRad": 3.141593,
+      "boundingBox": {
+        "width": 0.0766,
+        "height": 0.242,
+        "depth": 0.9609
+      },
+      "muzzleLocalGltf": [
+        0.0,
+        0.033,
+        -0.545
+      ],
+      "riggedBones": [
+        "Trigger",
+        "Safety",
+        "Bolt",
+        "Magazine",
+        "Magazine Release",
+        "Rear Sights",
+        "Front Sights",
+        "Attach_Scope"
+      ],
+      "animations": []
+    },
+    "deatomizer": {
+      "key": "deatomizer",
+      "path": "/models/weapons/deatomizer.glb",
+      "category": "weapon",
+      "license": "MIT (Mugen87/dive)",
+      "source": "https://raw.githubusercontent.com/Mugen87/dive/master/app/models/blaster_high.glb",
+      "bytes": 471892,
+      "scale": 1.6,
+      "groundOffsetY": 0.1025,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 0.0484,
+        "height": 0.1949,
+        "depth": 0.2731
+      },
+      "muzzleLocalGltf": [
+        0.0,
+        0.05,
+        0.2
+      ],
+      "animations": []
+    }
+  },
+  "props": {
+    "gas_canister": {
+      "key": "gas_canister",
+      "path": "/models/props/gas_canister.glb",
+      "category": "prop",
+      "license": "CC0 1.0 (Poly Haven propane_tank, packed to GLB)",
+      "source": "https://polyhaven.com/a/propane_tank",
+      "bytes": 383068,
+      "scale": 1.35,
+      "groundOffsetY": 0.0,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 0.3374,
+        "height": 0.5538,
+        "depth": 0.3374
+      },
+      "animations": []
+    },
+    "tactical_crate": {
+      "key": "tactical_crate",
+      "path": "/models/props/tactical_crate.glb",
+      "category": "prop",
+      "license": "CC0 1.0 (Poly Haven ammo_box, packed to GLB)",
+      "source": "https://polyhaven.com/a/ammo_box",
+      "bytes": 293028,
+      "scale": 2.2,
+      "groundOffsetY": 0.0,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 0.0866,
+        "height": 0.1775,
+        "depth": 0.2579
+      },
+      "animations": []
+    },
+    "airport_chair": {
+      "key": "airport_chair",
+      "path": "/models/props/airport_chair.glb",
+      "category": "prop",
+      "license": "CC0 1.0 (Poly Haven GreenChair_01, packed to GLB)",
+      "source": "https://polyhaven.com/a/GreenChair_01",
+      "bytes": 338348,
+      "scale": 1.0,
+      "groundOffsetY": 0.0005,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 0.6731,
+        "height": 1.0585,
+        "depth": 0.6644
+      },
+      "animations": []
+    },
+    "luggage_suitcase": {
+      "key": "luggage_suitcase",
+      "path": "/models/props/luggage_suitcase.glb",
+      "category": "prop",
+      "license": "CC0 1.0 (Poly Haven vintage_suitcase, packed to GLB)",
+      "source": "https://polyhaven.com/a/vintage_suitcase",
+      "bytes": 863164,
+      "scale": 0.65,
+      "groundOffsetY": 0.0001,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 1.6082,
+        "height": 0.5679,
+        "depth": 0.2392
+      },
+      "animations": []
+    },
+    "fire_extinguisher": {
+      "key": "fire_extinguisher",
+      "path": "/models/props/fire_extinguisher.glb",
+      "category": "prop",
+      "license": "CC0 1.0 (Poly Haven korean_fire_extinguisher_01, packed to GLB)",
+      "source": "https://polyhaven.com/a/korean_fire_extinguisher_01",
+      "bytes": 827112,
+      "scale": 1.0,
+      "groundOffsetY": 0.0,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 0.28,
+        "height": 0.6593,
+        "depth": 0.3674
+      },
+      "animations": []
+    },
+    "health_pack": {
+      "key": "health_pack",
+      "path": "/models/props/health_pack.glb",
+      "category": "prop",
+      "license": "MIT (Mugen87/dive)",
+      "source": "https://raw.githubusercontent.com/Mugen87/dive/master/app/models/healthPack.glb",
+      "bytes": 133808,
+      "scale": 0.45,
+      "groundOffsetY": 0.1718,
+      "forwardYawRad": 0.0,
+      "boundingBox": {
+        "width": 0.9168,
+        "height": 0.3437,
+        "depth": 0.9168
+      },
+      "animations": []
+    }
+  },
+  "summary": {
+    "fileCount": 37,
+    "totalBytes": 18263064,
+    "totalMB": 17.42,
+    "largestFile": "models/characters/trust_trooper.glb",
+    "largestFileBytes": 3139020
+  }
+}

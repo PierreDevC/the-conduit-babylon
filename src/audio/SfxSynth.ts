@@ -160,52 +160,50 @@ export class SfxSynth {
     switch (id) {
       case 'fire_usp45':
         this.synthGunshot(out, t, {
-          bodyStartHz: 185 * p * microVar,
-          bodyEndHz: 46,
-          bodyDur: 0.12,
-          bodyGain: 0.8,
-          crackFreq: 1950 * p,
-          crackQ: 0.9,
-          crackDur: 0.14,
-          crackGain: 0.72,
-          tailDur: 0.24,
-          tailGain: 0.22,
+          bodyStartHz: 195 * p * microVar,
+          bodyEndHz: 42,
+          bodyDur: 0.13,
+          bodyGain: 0.88,
+          crackFreq: 2100 * p,
+          crackQ: 0.85,
+          crackDur: 0.145,
+          crackGain: 0.8,
+          tailDur: 0.26,
+          tailGain: 0.24,
         });
-        this.scheduleShellCasing(out, 0.28 + Math.random() * 0.08, 4200, 0.065);
+        this.synthMetallicClick(out, t + 0.012, 2600 * microVar, 0.24);
         break;
 
       case 'fire_mp5':
         this.synthGunshot(out, t, {
-          bodyStartHz: 230 * p * microVar,
-          bodyEndHz: 68,
-          bodyDur: 0.075,
-          bodyGain: 0.65,
-          crackFreq: 2650 * p,
-          crackQ: 1.2,
-          crackDur: 0.085,
-          crackGain: 0.65,
-          tailDur: 0.14,
-          tailGain: 0.15,
+          bodyStartHz: 240 * p * microVar,
+          bodyEndHz: 62,
+          bodyDur: 0.082,
+          bodyGain: 0.74,
+          crackFreq: 2750 * p,
+          crackQ: 1.1,
+          crackDur: 0.09,
+          crackGain: 0.72,
+          tailDur: 0.16,
+          tailGain: 0.18,
         });
-        if (Math.random() < 0.55) {
-          this.scheduleShellCasing(out, 0.22 + Math.random() * 0.06, 4800, 0.045);
-        }
+        this.synthMetallicClick(out, t + 0.008, 3100 * microVar, 0.18);
         break;
 
       case 'fire_scar':
         this.synthGunshot(out, t, {
-          bodyStartHz: 145 * p * microVar,
-          bodyEndHz: 36,
-          bodyDur: 0.16,
-          bodyGain: 0.95,
-          crackFreq: 1450 * p,
-          crackQ: 0.7,
-          crackDur: 0.18,
-          crackGain: 0.85,
-          tailDur: 0.32,
-          tailGain: 0.28,
+          bodyStartHz: 152 * p * microVar,
+          bodyEndHz: 32,
+          bodyDur: 0.18,
+          bodyGain: 1.0,
+          crackFreq: 1550 * p,
+          crackQ: 0.65,
+          crackDur: 0.19,
+          crackGain: 0.92,
+          tailDur: 0.36,
+          tailGain: 0.3,
         });
-        this.scheduleShellCasing(out, 0.3 + Math.random() * 0.07, 3600, 0.06);
+        this.synthMetallicClick(out, t + 0.014, 1950 * microVar, 0.26);
         break;
 
       case 'fire_shotgun':
@@ -267,10 +265,45 @@ export class SfxSynth {
         this.synthMetallicClick(out, t + 0.16, 980 * p, 0.25);
         break;
 
+      case 'reload_mag_out':
+        // Tactile magazine catch release + polymer/metal mag slide-out
+        this.synthMetallicClick(out, t, 1780 * p, 0.34);
+        this.synthNoiseBurst(out, t + 0.035, 0.13, 1350, 'bandpass', 0.24);
+        this.synthToneDrop(out, t + 0.09, 640 * p, 340 * p, 0.08, 'triangle', 0.2);
+        break;
+
+      case 'reload_mag_in':
+        // Solid CoD magazine slap + positive latch click
+        this.synthToneDrop(out, t, 280 * p, 95, 0.075, 'triangle', 0.42);
+        this.synthNoiseBurst(out, t, 0.06, 980, 'lowpass', 0.32);
+        this.synthMetallicClick(out, t + 0.065, 1620 * p, 0.38);
+        break;
+
+      case 'reload_bolt_rack':
+        // Dual-stage crisp slide/bolt pull-back and forward spring slam
+        this.synthMetallicClick(out, t, 1920 * p, 0.34);
+        this.synthNoiseBurst(out, t + 0.02, 0.09, 2600, 'bandpass', 0.22);
+        this.synthMetallicClick(out, t + 0.11, 2480 * p, 0.42);
+        this.synthToneDrop(out, t + 0.115, 520 * p, 190, 0.05, 'triangle', 0.26);
+        break;
+
       case 'reload_complete':
         this.synthMetallicClick(out, t, 880 * p, 0.34);
         this.synthMetallicClick(out, t + 0.1, 1720 * p, 0.36);
         this.synthMetallicClick(out, t + 0.19, 2350 * p, 0.3);
+        break;
+
+      case 'shell_casing':
+        this.scheduleShellCasing(out, 0.18 + Math.random() * 0.07, 4200 * p, 0.11);
+        break;
+
+      case 'ads_in':
+        this.synthNoiseBurst(out, t, 0.075, 900, 'bandpass', 0.16);
+        this.synthMetallicClick(out, t + 0.035, 2400 * p, 0.14);
+        break;
+
+      case 'ads_out':
+        this.synthNoiseBurst(out, t, 0.065, 720, 'bandpass', 0.13);
         break;
 
       case 'weapon_switch':
@@ -446,12 +479,14 @@ export class SfxSynth {
         break;
 
       case 'ui_click':
-        this.synthBeep(out, t, 1320, 0.032, 'triangle', 0.22);
-        this.synthBeep(out, t + 0.02, 1980, 0.028, 'sine', 0.16);
+        this.synthMetallicClick(out, t, 1980, 0.22);
+        this.synthBeep(out, t + 0.012, 1180, 0.045, 'triangle', 0.2);
+        this.synthBeep(out, t + 0.038, 1760, 0.038, 'sine', 0.16);
         break;
 
       case 'ui_hover':
-        this.synthBeep(out, t, 1560, 0.022, 'sine', 0.12);
+        this.synthBeep(out, t, 1420, 0.024, 'triangle', 0.12);
+        this.synthMetallicClick(out, t, 2600, 0.08);
         break;
     }
   }
