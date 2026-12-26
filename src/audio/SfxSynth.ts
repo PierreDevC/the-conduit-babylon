@@ -374,6 +374,11 @@ export class SfxSynth {
         this.synthToneDrop(out, t, 140, 62, 0.06, 'sine', 0.26);
         break;
 
+      case 'ricochet':
+        this.synthToneDrop(out, t, 3600 * microVar, 1150 * microVar, 0.22, 'sine', 0.24);
+        this.synthMetallicClick(out, t, 2800 * microVar, 0.22);
+        break;
+
       case 'hitmarker':
         this.synthToneDrop(out, t, 2250, 1750, 0.038, 'triangle', 0.26);
         this.synthToneDrop(out, t + 0.022, 2700, 2100, 0.035, 'triangle', 0.22);
@@ -383,6 +388,21 @@ export class SfxSynth {
         this.synthToneDrop(out, t, 3350, 3100, 0.11, 'sine', 0.34);
         this.synthToneDrop(out, t, 5020, 4700, 0.09, 'triangle', 0.24);
         this.synthNoiseBurst(out, t, 0.05, 2200, 'bandpass', 0.22);
+        break;
+
+      case 'enemy_hurt':
+        this.synthToneDrop(out, t, 210 * microVar, 120, 0.14, 'sawtooth', 0.22);
+        this.synthNoiseBurst(out, t, 0.07, 900, 'bandpass', 0.2);
+        break;
+
+      case 'enemy_death':
+        this.synthToneDrop(out, t, 190 * microVar, 68, 0.32, 'sawtooth', 0.26);
+        this.synthNoiseBurst(out, t + 0.05, 0.14, 480, 'lowpass', 0.22);
+        break;
+
+      case 'enemy_alert':
+        this.synthBeep(out, t, 820 * microVar, 0.06, 'triangle', 0.16);
+        this.synthBeep(out, t + 0.065, 1120 * microVar, 0.07, 'triangle', 0.18);
         break;
 
       case 'player_hurt':
@@ -406,6 +426,7 @@ export class SfxSynth {
         break;
 
       case 'land':
+      case 'player_land':
         this.synthToneDrop(out, t, 96, 36, 0.12, 'sine', 0.38);
         this.synthNoiseBurst(out, t, 0.08, 380, 'lowpass', 0.28);
         break;
@@ -437,6 +458,15 @@ export class SfxSynth {
         this.synthToneDrop(out, t, 220, 240, 0.24, 'sine', 0.14);
         break;
 
+      case 'ase_charge':
+        this.synthToneDrop(out, t, 420 * p, 1280 * p, 0.28, 'sine', 0.24);
+        this.synthToneDrop(out, t, 640 * p, 1920 * p, 0.28, 'triangle', 0.14);
+        break;
+
+      case 'ase_unlock':
+        this.synthChime(out, t, [523.25, 783.99, 1046.5], 0.06, 0.28, 'sine', 0.28);
+        break;
+
       case 'ase_scan_tick':
         this.synthToneDrop(out, t, 960 * p, 1080 * p, 0.055, 'sine', 0.2);
         break;
@@ -452,7 +482,13 @@ export class SfxSynth {
         }
         break;
 
+      case 'rappel_rope':
+        this.synthNoiseBurst(out, t, 0.36, 1500, 'bandpass', 0.22);
+        this.synthToneDrop(out, t, 580, 290, 0.32, 'triangle', 0.12);
+        break;
+
       case 'door_open':
+      case 'subway_door':
         this.synthNoiseBurst(out, t, 0.38, 1200, 'bandpass', 0.22);
         this.synthToneDrop(out, t, 180, 95, 0.32, 'sawtooth', 0.14);
         break;
@@ -462,6 +498,12 @@ export class SfxSynth {
         this.synthBeep(out, t + 0.12, 165, 0.12, 'sawtooth', 0.22);
         break;
 
+      case 'subway_crash':
+        this.synthExplosion(out, t, 1.4, true);
+        this.synthMetallicClick(out, t + 0.12, 1600, 0.45);
+        this.synthMetallicClick(out, t + 0.32, 1180, 0.38);
+        break;
+
       case 'radio_squelch':
         this.synthNoiseBurst(out, t, 0.075, 2900, 'bandpass', 0.24);
         this.synthBeep(out, t + 0.055, 1680, 0.045, 'sine', 0.18);
@@ -469,7 +511,12 @@ export class SfxSynth {
         break;
 
       case 'objective_update':
+      case 'objective_updated':
         this.synthChime(out, t, [587.33, 880], 0.08, 0.24, 'triangle', 0.22);
+        break;
+
+      case 'checkpoint':
+        this.synthChime(out, t, [523.25, 659.25, 1046.5], 0.07, 0.26, 'sine', 0.22);
         break;
 
       case 'metro_horn':
@@ -487,6 +534,12 @@ export class SfxSynth {
       case 'ui_hover':
         this.synthBeep(out, t, 1420, 0.024, 'triangle', 0.12);
         this.synthMetallicClick(out, t, 2600, 0.08);
+        break;
+
+      case 'ui_back':
+        this.synthMetallicClick(out, t, 1400, 0.18);
+        this.synthBeep(out, t + 0.01, 980, 0.045, 'triangle', 0.18);
+        this.synthBeep(out, t + 0.038, 680, 0.05, 'sine', 0.14);
         break;
     }
   }

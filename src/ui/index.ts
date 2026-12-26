@@ -120,6 +120,7 @@ export class UIManager implements IUISubsystem {
     if (this.settingsPanel.isVisible()) {
       if (e.code === 'Escape' || e.code === 'Backspace') {
         e.preventDefault();
+        this.eventBus.emit('audio:play', { id: 'ui_back', volume: 0.6 });
         this.closeSettings();
       } else if (e.code === 'BracketLeft') {
         this.settingsPanel.cycleTab(-1);

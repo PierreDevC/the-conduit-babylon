@@ -13,24 +13,27 @@ export const CONTAGION_RADIO = {
       speaker: 'John Adams',
       role: 'Director, The Trust',
       text: 'Remember, everything you see and hear will be relayed to us via the visor we provided you.',
-      durationSec: 4.8,
+      durationSec: 5.4,
       priority: 'normal',
+      voId: 'vo_john_21',
     },
     {
       id: 'radio_intro_2',
       speaker: 'Michael Ford',
       role: 'Secret Service Agent',
       text: "Hold on a minute. You still haven't explained what's going on here.",
-      durationSec: 3.6,
+      durationSec: 2.9,
       priority: 'normal',
+      voId: 'vo_ford_37',
     },
     {
       id: 'radio_intro_3',
       speaker: 'John Adams',
       role: 'Director, The Trust',
-      text: "I don't know, Mr. Ford. Something's wrong. I can't get in contact with my other agents. Be careful.",
-      durationSec: 5.2,
+      text: "I don't know, Mr. Ford. Something's wrong. I can't get in contact with my other agents. Be careful!",
+      durationSec: 6.9,
       priority: 'urgent',
+      voId: 'vo_john_22',
     },
   ] satisfies RadioMessage[],
 
@@ -40,16 +43,18 @@ export const CONTAGION_RADIO = {
       speaker: 'John Adams',
       role: 'Director, The Trust',
       text: 'My men are firing on you?! What the hell is going on here?!',
-      durationSec: 3.4,
+      durationSec: 2.9,
       priority: 'urgent',
+      voId: 'vo_john_28',
     },
     {
       id: 'radio_security_2',
       speaker: 'John Adams',
       role: 'Director, The Trust',
       text: "If these men are attacking you, they must be working for Prometheus, and you'll have to eliminate them.",
-      durationSec: 5.0,
+      durationSec: 4.9,
       priority: 'urgent',
+      voId: 'vo_john_18',
     },
   ] satisfies RadioMessage[],
 
@@ -58,17 +63,29 @@ export const CONTAGION_RADIO = {
     speaker: 'Security PA',
     role: 'Emergency Alert System',
     text: 'This is a bulletin from the emergency alert system. Ronald Reagan Washington National Airport is not in service. Metrorail Yellow and Blue lines will not stop here.',
-    durationSec: 5.8,
+    durationSec: 9.5,
     priority: 'normal',
+    voId: 'vo_eas_218',
   } satisfies RadioMessage,
 
   ticketHall: {
     id: 'radio_ticket_hall',
     speaker: 'John Adams',
     role: 'Director, The Trust',
-    text: "Somehow, Prometheus has turned our own men against us. I don't like this any more than you do, Mr. Ford, but you'll have to defend yourself if you're going to catch up with Prometheus.",
-    durationSec: 6.4,
+    text: 'Somehow, Prometheus has turned our own men against us.',
+    durationSec: 3.7,
     priority: 'normal',
+    voId: 'vo_john_03',
+  } satisfies RadioMessage,
+
+  ticketHallFollowup: {
+    id: 'radio_ticket_hall_2',
+    speaker: 'John Adams',
+    role: 'Director, The Trust',
+    text: "I don't like this anymore than you do, Mr. Ford, but you'll have to defend yourself if you're going to catch up with Prometheus.",
+    durationSec: 6.0,
+    priority: 'normal',
+    voId: 'vo_john_04',
   } satisfies RadioMessage,
 
   paPackages: {
@@ -76,62 +93,69 @@ export const CONTAGION_RADIO = {
     speaker: 'Security PA',
     role: 'Reagan National Airport',
     text: 'Security reminder: do not accept any packages or luggage to carry for anyone.',
-    durationSec: 4.5,
+    durationSec: 6.5,
     priority: 'normal',
+    voId: 'vo_psa_30',
   } satisfies RadioMessage,
 
   concourseSnipers: {
     id: 'radio_concourse_snipers',
     speaker: 'John Adams',
     role: 'Director, The Trust',
-    text: 'Watch the upper concourse! Snipers on the balconies! Use the seating for cover and take them down!',
-    durationSec: 5.0,
+    text: "Hurry! You can't let Prometheus get away! Watch the upper concourse snipers!",
+    durationSec: 3.4,
     priority: 'urgent',
+    voId: 'vo_john_13',
   } satisfies RadioMessage,
 
   rappelAmbush: {
     id: 'radio_rappel_ambush',
     speaker: 'John Adams',
     role: 'Director, The Trust',
-    text: 'Incoming! Armored Trust units dropping from the ceiling skylight!',
-    durationSec: 4.2,
+    text: 'Keep moving! Armored Trust units dropping from the ceiling skylight!',
+    durationSec: 2.6,
     priority: 'urgent',
+    voId: 'vo_john_15',
   } satisfies RadioMessage,
 
   concourseClear: {
     id: 'radio_concourse_clear',
     speaker: 'John Adams',
     role: 'Director, The Trust',
-    text: 'Keep going! Prometheus is heading for the subway terminal under the airport!',
-    durationSec: 4.8,
+    text: 'Keep going, Prometheus is heading for the subway terminal under the airport!',
+    durationSec: 4.5,
     priority: 'urgent',
+    voId: 'vo_john_19',
   } satisfies RadioMessage,
 
   escalatorWarning: {
     id: 'radio_escalator_warning',
     speaker: 'John Adams',
     role: 'Director, The Trust',
-    text: 'Clear the escalator corridor. Watch those pressurized O2 canisters on the lower landing!',
-    durationSec: 4.8,
+    text: 'You should catch up with them soon. Watch those pressurized O2 canisters on the lower landing!',
+    durationSec: 3.2,
     priority: 'normal',
+    voId: 'vo_john_16',
   } satisfies RadioMessage,
 
   metroArrival: {
     id: 'radio_metro_arrival',
     speaker: 'John Adams',
     role: 'Director, The Trust',
-    text: 'Prometheus and his men are on the subway! Clear the platform and get onboard that train!',
-    durationSec: 5.0,
+    text: 'Prometheus and his men are on the subway! You have to get onboard that train!',
+    durationSec: 4.2,
     priority: 'urgent',
+    voId: 'vo_john_17',
   } satisfies RadioMessage,
 
   metroBoardNow: {
     id: 'radio_metro_board',
     speaker: 'John Adams',
     role: 'Director, The Trust',
-    text: 'Platform is clear! Get into the forward Metro car before it departs!',
-    durationSec: 4.2,
+    text: "Platform is clear! Hurry, you can't let Prometheus get away! Board the forward Metro car!",
+    durationSec: 3.2,
     priority: 'urgent',
+    voId: 'vo_john_13',
   } satisfies RadioMessage,
 
   trainExplosionWarning: {
@@ -139,8 +163,9 @@ export const CONTAGION_RADIO = {
     speaker: 'John Adams',
     role: 'Director, The Trust',
     text: 'Wait, those are Transporter Power Cells! Ford, get down!',
-    durationSec: 2.2,
+    durationSec: 2.0,
     priority: 'urgent',
+    voId: 'vo_john_24',
   } satisfies RadioMessage,
 
   missionDebrief: {
@@ -148,8 +173,9 @@ export const CONTAGION_RADIO = {
     speaker: 'John Adams',
     role: 'Director, The Trust',
     text: 'Good work, Mr. Ford. Unfortunately, Prometheus himself was not on board that train, but the ASE prototype is intact. Keep it safe and await extraction.',
-    durationSec: 6.2,
+    durationSec: 9.2,
     priority: 'urgent',
+    voId: 'vo_john_02',
   } satisfies RadioMessage,
 
   trustDiskFound: (found: number, total: number): RadioMessage => ({
@@ -160,8 +186,9 @@ export const CONTAGION_RADIO = {
       found >= total
         ? `All ${total} Trust Data Disks recovered. Excellent work with the ASE, Mr. Ford.`
         : `Encrypted Trust Data Disk recovered (${found}/${total}). Keep scanning with the ASE for more intel.`,
-    durationSec: 4.2,
+    durationSec: found === 1 ? 6.5 : 3.2,
     priority: 'normal',
+    voId: found === 1 ? 'vo_john_07' : 'vo_john_01',
   }),
 
   aseDoorUnlocked: {

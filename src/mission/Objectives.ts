@@ -106,7 +106,7 @@ export class Objectives {
       objective: { ...this.currentObjective },
     });
     this.eventBus.emit('audio:play', {
-      id: 'objective_update',
+      id: 'objective_updated',
       volume: 0.65,
     });
   }

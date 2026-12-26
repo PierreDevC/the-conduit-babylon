@@ -447,6 +447,7 @@ export interface RadioMessage {
   text: string;
   durationSec: number;
   priority?: 'normal' | 'urgent';
+  voId?: string;
 }
 
 export interface AseHudState {
@@ -522,29 +523,42 @@ export type AudioEventId =
   | 'impact_metal'
   | 'impact_glass'
   | 'impact_flesh'
+  | 'ricochet'
   | 'hitmarker'
   | 'headshot_ping'
+  | 'enemy_hurt'
+  | 'enemy_death'
+  | 'enemy_alert'
   | 'player_hurt'
   | 'player_death'
   | 'footstep'
   | 'jump'
   | 'land'
+  | 'player_land'
   | 'pickup_health'
   | 'pickup_ammo'
   | 'pickup_weapon'
   | 'pickup_disk'
   | 'ase_toggle'
   | 'ase_hum'
+  | 'ase_charge'
+  | 'ase_unlock'
   | 'ase_scan_tick'
   | 'ase_scan_complete'
   | 'alarm_metal_detector'
+  | 'rappel_rope'
   | 'door_open'
   | 'door_locked'
+  | 'subway_door'
+  | 'subway_crash'
   | 'radio_squelch'
   | 'objective_update'
+  | 'objective_updated'
+  | 'checkpoint'
   | 'metro_horn'
   | 'ui_click'
-  | 'ui_hover';
+  | 'ui_hover'
+  | 'ui_back';
 
 export interface AudioEvent {
   id: AudioEventId;

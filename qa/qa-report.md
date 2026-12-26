@@ -60,3 +60,23 @@ Phase 2 AAA Visual, 1-to-1 *The Conduit* UI, Real GLB Models/PBR/IBL/SSAO2, and 
 ## 5. Sign-Off
 
 **QA Verdict: PHASE 2 APPROVED FOR GITHUB PUSH & CLOUDFLARE WORKERS REDEPLOY.** Cleared for `@devops-deployer` and `@coordinator`.
+
+---
+
+## 6. Phase 3 Localhost Authentic Wii ROM Audio Verification (PASS)
+
+**Date:** 2026-12-26
+**Environment:** Live Chromium WebGL2 (`1280×720`) against Vite dev server (`http://localhost:5173/`) + `./scripts/deploy.sh --dry-run`
+
+| Check | Result | Verified Evidence |
+|---|---|---|
+| `npx tsc --noEmit && npm run build` | **PASS** | 0 errors, 0 warnings (`dist/assets/index-6_Ts17ui.js` 499.52 kB) |
+| `/assets/extracted/audio/audio-manifest.json` | **PASS** | HTTP 200 (`manifestLoaded: true`, 125 MP3 fetches HTTP 200, 0 404s) |
+| Full ROM MP3 Decode | **PASS** | `loadedExtractedCount: 120` unique mapped URLs (`7/7` music moods, `62/62` `AudioEventId`s, `40/40` VO clips), `decodeErrorCount: 0` |
+| Main Menu Unlock & Real Music | **PASS** | Clicking Main Menu unlocked `AudioContext` (`running`) and played `source: "extracted"` (`/assets/extracted/audio/music/title_menu.mp3`) |
+| Mission 2 Music Crossfade & Real VO | **PASS** | Deploying switched to `/assets/extracted/audio/music/airport_ambient.mp3` → Security combat switched to `/assets/extracted/audio/music/airport_combat.mp3`; real VO played sequentially: `vo_john_21`, `vo_ford_37`, `vo_john_28` |
+| 100% Real ROM SFX (0 Synth Fallbacks) | **PASS** | `playedSynthEvents: []`; verified 25 live extracted ROM SFX events: `ui_click`, `objective_updated`, `radio_squelch`, `footstep`, `fire_usp45`, `reload_start`, `reload_mag_out`, `reload_mag_in`, `reload_bolt_rack`, `reload_complete`, `shell_casing`, `weapon_switch`, `fire_mp5`, `ase_toggle`, `ase_hum`, `alarm_metal_detector`, `explosion_canister`, `enemy_alert`, `enemy_hurt`, `enemy_death`, `fire_enemy`, `impact_metal`, `impact_flesh`, `hitmarker`, `player_hurt` |
+| Console / WebGL / Network Hygiene | **PASS** | **0 console errors, 0 page errors, 0 failed requests, 0 console/WebGL warnings** |
+| Production & Git Hygiene (`scripts/deploy.sh --dry-run`) | **PASS** | Dry-run succeeded; `dist/assets/extracted/` confirmed stripped; `0` files under `public/assets/extracted/` tracked in Git |
+
+**Phase 3 Verdict: APPROVED FOR CLEAN GITHUB SYNC.** Cleared for `@devops-deployer`.

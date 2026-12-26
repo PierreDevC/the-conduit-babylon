@@ -68,6 +68,8 @@ export class GameEngine {
   private readonly onPointerLockChangeBound: () => void;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onCanvasClickBound: () => void;
+  private readonly onFirstGestureBound: () => void;
+  private audioUnlocked = false;
 
   constructor(options: GameEngineOptions) {
     this.canvas = options.canvas;
@@ -129,10 +131,13 @@ export class GameEngine {
     this.onPointerLockChangeBound = () => this.handlePointerLockChange();
     this.onKeyDownBound = (e: KeyboardEvent) => this.handleGlobalKeyDown(e);
     this.onCanvasClickBound = () => this.handleCanvasClick();
+    this.onFirstGestureBound = () => this.handleAudioUnlockGesture();
 
     window.addEventListener('resize', this.onResizeBound);
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('pointerdown', this.onFirstGestureBound, true);
+    window.addEventListener('keydown', this.onFirstGestureBound, true);
     this.canvas.addEventListener('click', this.onCanvasClickBound);
 
     this.bindCoreEventHandlers();
@@ -185,12 +190,21 @@ export class GameEngine {
     // 4. Combat VFX & ASE X-ray overlay
     const vfx = new VfxManager(this.scene, this.eventBus);
 
-    // 5. Procedural Web Audio synthesizer & dynamic score
+    // 5. Web Audio engine (auto-loads local Wii ROM audio on localhost; procedural fallback on public hosts)
+    const isLocalhost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1' ||
+        window.location.hostname === '[::1]');
+
     const audio = new AudioManager({
       eventBus: this.eventBus,
       initialSettings: this.state.settings,
-      enableExtractedAudio: false,
+      enableExtractedAudio: isLocalhost,
     });
+    if (this.audioUnlocked) {
+      void audio.unlock?.();
+    }
 
     // 6. FPS Player controller (CoD movement, PC Mouse + Gamepad aiming, health)
     const player = new PlayerController({
@@ -261,6 +275,7 @@ export class GameEngine {
     ui.setLoadingProgress?.(1, 'Mission Ready');
     this.updateMenuCamera(0);
     this.setPhase('menu');
+    this.eventBus.emit('audio:music_state', { mood: 'menu' });
   }
 
   // --------------------------------------------------------------------------
@@ -467,8 +482,17 @@ export class GameEngine {
     }
   }
 
+  private handleAudioUnlockGesture(): void {
+    this.audioUnlocked = true;
+    if (this.modules.audio) {
+      void this.modules.audio.unlock?.();
+      window.removeEventListener('pointerdown', this.onFirstGestureBound, true);
+      window.removeEventListener('keydown', this.onFirstGestureBound, true);
+    }
+  }
+
   private handleCanvasClick(): void {
-    this.modules.audio?.unlock?.();
+    this.handleAudioUnlockGesture();
     if (this.state.phase === 'playing' && !this.state.pointerLocked) {
       this.requestPointerLock();
     }
@@ -811,6 +835,8 @@ export class GameEngine {
     window.removeEventListener('resize', this.onResizeBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('pointerdown', this.onFirstGestureBound, true);
+    window.removeEventListener('keydown', this.onFirstGestureBound, true);
     this.canvas.removeEventListener('click', this.onCanvasClickBound);
 
     if (this.ssaoPipeline) {

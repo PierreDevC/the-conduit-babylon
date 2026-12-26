@@ -92,10 +92,9 @@ export class RappelCommandoAI extends TrustAgentAI {
         color: '#B8C4CC',
       });
       ctx.eventBus.emit('audio:play', {
-        id: 'jump',
+        id: 'rappel_rope',
         position: fromVector3(this.position),
-        volume: 0.65,
-        pitch: 0.8,
+        volume: 0.8,
       });
     }
 
@@ -116,7 +115,7 @@ export class RappelCommandoAI extends TrustAgentAI {
         color: '#9BA8B4',
       });
       ctx.eventBus.emit('audio:play', {
-        id: 'land',
+        id: 'player_land',
         position: fromVector3(this.position),
         volume: 0.85,
       });

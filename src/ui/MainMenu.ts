@@ -194,7 +194,7 @@ export class MainMenu {
 
     const briefActions = document.createElement('div');
     briefActions.className = 'conduit-action-row';
-    const briefBackBtn = this.makeMetalButton('Back', '', () => this.showTitle());
+    const briefBackBtn = this.makeMetalButton('Back', '', () => this.showTitle(), 'ui_back');
     const briefDeployBtn = this.makeMetalButton('Deploy', 'bronze', () => {
       this.eventBus.emit('game:start_requested', {});
     });
@@ -248,7 +248,8 @@ export class MainMenu {
   private makeMetalButton(
     label: string,
     extraClass: string,
-    onClick: () => void
+    onClick: () => void,
+    clickSound: 'ui_click' | 'ui_back' = 'ui_click'
   ): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -258,7 +259,7 @@ export class MainMenu {
       this.eventBus.emit('audio:play', { id: 'ui_hover', volume: 0.45 });
     });
     btn.addEventListener('click', () => {
-      this.eventBus.emit('audio:play', { id: 'ui_click', volume: 0.65 });
+      this.eventBus.emit('audio:play', { id: clickSound, volume: 0.65 });
       onClick();
     });
     return btn;
@@ -299,7 +300,7 @@ export class MainMenu {
 
   public handleBack(): boolean {
     if (this.activeView === 'briefing') {
-      this.eventBus.emit('audio:play', { id: 'ui_click', volume: 0.55 });
+      this.eventBus.emit('audio:play', { id: 'ui_back', volume: 0.6 });
       this.showTitle();
       return true;
     }

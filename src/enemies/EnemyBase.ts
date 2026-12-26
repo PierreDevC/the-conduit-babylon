@@ -339,6 +339,11 @@ export abstract class EnemyBase {
       if (this.state === 'idle') {
         this.enterState('alert');
       }
+      ctx?.eventBus.emit('audio:play', {
+        id: 'enemy_alert',
+        position: fromVector3(this.position),
+        volume: 0.75,
+      });
       ctx?.alertSquadNear(this.position, ENEMY_AI_TUNING.squadAlertRadiusMeters, this.id);
     }
   }
@@ -392,6 +397,11 @@ export abstract class EnemyBase {
 
     this.hitFlinchTimer = 0.14;
     this.model.triggerHitFlash();
+    ctx.eventBus.emit('audio:play', {
+      id: 'enemy_hurt',
+      position: payload.hitPoint,
+      volume: 0.78,
+    });
     this.alert(ctx.playerPosition, ctx);
 
     // Stagger on melee bash or heavy single-hit burst (respecting staggerCooldown)
@@ -438,6 +448,12 @@ export abstract class EnemyBase {
     for (const mesh of this.hitboxMeshes) {
       mesh.isPickable = false;
     }
+
+    ctx.eventBus.emit('audio:play', {
+      id: 'enemy_death',
+      position: fromVector3(this.position),
+      volume: 0.85,
+    });
 
     ctx.eventBus.emit('combat:enemy_killed', {
       enemyId: this.id,

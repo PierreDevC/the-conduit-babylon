@@ -1,6 +1,19 @@
 import type { MusicMood } from '../core/types';
 
-// D Phrygian / dark sci-fi thriller bass notes (Hz)
+export interface ActiveMusicTrackInfo {
+  mood: MusicMood;
+  source: 'extracted' | 'synth' | 'none';
+  path: string | null;
+}
+
+interface ActiveBufferTrack {
+  mood: MusicMood;
+  path: string;
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+}
+
+// D Phrygian / dark sci-fi thriller bass notes (Hz) for procedural fallback
 const BASS_PATTERNS: Record<MusicMood, number[]> = {
   menu: [73.42, 0, 0, 0, 77.78, 0, 0, 0, 65.41, 0, 0, 0, 73.42, 0, 0, 0],
   ambient: [73.42, 0, 73.42, 0, 0, 0, 77.78, 0, 73.42, 0, 0, 0, 65.41, 0, 0, 0],
@@ -27,6 +40,8 @@ const MOOD_BPM: Record<MusicMood, number> = {
   gameover: 74,
 };
 
+const CROSSFADE_SEC = 1.2;
+
 export class MusicEngine {
   private readonly ctx: AudioContext;
   private readonly dest: AudioNode;
@@ -38,7 +53,12 @@ export class MusicEngine {
   private started = false;
   private disposed = false;
 
-  // Continuous atmospheric dark-sci-fi pad drone
+  // Extracted Wii ROM music buffers
+  private readonly extractedBuffers = new Map<MusicMood, { buffer: AudioBuffer; path: string }>();
+  private activeBufferTrack: ActiveBufferTrack | null = null;
+  private fadingTracks: ActiveBufferTrack[] = [];
+
+  // Continuous atmospheric synth fallback pad drone
   private padOscA: OscillatorNode | null = null;
   private padOscB: OscillatorNode | null = null;
   private padFilter: BiquadFilterNode | null = null;
@@ -60,6 +80,37 @@ export class MusicEngine {
     return buf;
   }
 
+  public registerExtractedTrack(mood: MusicMood, buffer: AudioBuffer, path: string): void {
+    this.extractedBuffers.set(mood, { buffer, path });
+    // If we are already running on this mood via synth fallback, seamlessly crossfade into the real track
+    if (
+      this.started &&
+      !this.disposed &&
+      this.mood === mood &&
+      (!this.activeBufferTrack || this.activeBufferTrack.mood !== mood)
+    ) {
+      this.startExtractedTrack(mood, 0.35);
+    }
+  }
+
+  public hasExtractedTrack(mood: MusicMood): boolean {
+    return this.extractedBuffers.has(mood);
+  }
+
+  public getActiveMusicTrack(): ActiveMusicTrackInfo {
+    if (!this.started || this.disposed) {
+      return { mood: this.mood, source: 'none', path: null };
+    }
+    if (this.activeBufferTrack && this.activeBufferTrack.mood === this.mood) {
+      return {
+        mood: this.mood,
+        source: 'extracted',
+        path: this.activeBufferTrack.path,
+      };
+    }
+    return { mood: this.mood, source: 'synth', path: null };
+  }
+
   public start(): void {
     if (this.started || this.disposed) return;
     this.started = true;
@@ -76,11 +127,11 @@ export class MusicEngine {
 
     this.padOscA = this.ctx.createOscillator();
     this.padOscA.type = 'sawtooth';
-    this.padOscA.frequency.setValueAtTime(73.42, now); // D2
+    this.padOscA.frequency.setValueAtTime(73.42, now);
 
     this.padOscB = this.ctx.createOscillator();
     this.padOscB.type = 'triangle';
-    this.padOscB.frequency.setValueAtTime(110.2, now); // slightly detuned A2
+    this.padOscB.frequency.setValueAtTime(110.2, now);
 
     this.padOscA.connect(this.padFilter);
     this.padOscB.connect(this.padFilter);
@@ -90,14 +141,97 @@ export class MusicEngine {
     this.padOscA.start(now);
     this.padOscB.start(now);
 
-    this.applyPadMood(this.mood);
+    if (this.extractedBuffers.has(this.mood)) {
+      this.startExtractedTrack(this.mood, 0.25);
+    } else {
+      this.applyPadMood(this.mood);
+    }
   }
 
   public setMood(nextMood: MusicMood): void {
-    if (this.mood === nextMood) return;
+    const changed = this.mood !== nextMood;
     this.mood = nextMood;
-    if (this.started && !this.disposed) {
+
+    if (!this.started || this.disposed) return;
+
+    if (this.extractedBuffers.has(nextMood)) {
+      // Allow re-triggering victory/gameover stingers even if same mood
+      const isStinger = nextMood === 'victory' || nextMood === 'gameover';
+      if (
+        changed ||
+        isStinger ||
+        !this.activeBufferTrack ||
+        this.activeBufferTrack.mood !== nextMood
+      ) {
+        this.startExtractedTrack(nextMood, isStinger ? 0.15 : CROSSFADE_SEC);
+      }
+    } else if (changed) {
+      this.fadeOutActiveBufferTrack(CROSSFADE_SEC);
       this.applyPadMood(nextMood);
+    }
+  }
+
+  private startExtractedTrack(mood: MusicMood, fadeSec: number): void {
+    const entry = this.extractedBuffers.get(mood);
+    if (!entry || this.disposed) return;
+
+    const now = this.ctx.currentTime;
+
+    // Silence procedural synth pad cleanly whenever a real ROM track is playing
+    if (this.padGain) {
+      this.padGain.gain.cancelScheduledValues(now);
+      this.padGain.gain.setTargetAtTime(0.0001, now, 0.18);
+    }
+
+    // Crossfade out previous extracted track
+    this.fadeOutActiveBufferTrack(fadeSec);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = entry.buffer;
+    const isStinger = mood === 'victory' || mood === 'gameover';
+    src.loop = !isStinger;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.82, now + Math.max(0.08, fadeSec));
+
+    src.connect(gain);
+    gain.connect(this.dest);
+    src.start(now);
+
+    const track: ActiveBufferTrack = {
+      mood,
+      path: entry.path,
+      source: src,
+      gain,
+    };
+
+    src.onended = () => {
+      if (this.activeBufferTrack === track && isStinger) {
+        // Keep metadata pointing at stinger until next mood change
+      }
+      const idx = this.fadingTracks.indexOf(track);
+      if (idx >= 0) this.fadingTracks.splice(idx, 1);
+    };
+
+    this.activeBufferTrack = track;
+  }
+
+  private fadeOutActiveBufferTrack(fadeSec: number): void {
+    const prev = this.activeBufferTrack;
+    if (!prev) return;
+    this.activeBufferTrack = null;
+    this.fadingTracks.push(prev);
+
+    const now = this.ctx.currentTime;
+    const dur = Math.max(0.1, fadeSec);
+    try {
+      prev.gain.gain.cancelScheduledValues(now);
+      prev.gain.gain.setValueAtTime(Math.max(0.0001, prev.gain.gain.value), now);
+      prev.gain.gain.linearRampToValueAtTime(0.0001, now + dur);
+      prev.source.stop(now + dur + 0.06);
+    } catch {
+      // Ignore already-stopped source
     }
   }
 
@@ -134,10 +268,14 @@ export class MusicEngine {
   public update(): void {
     if (!this.started || this.disposed || this.ctx.state !== 'running') return;
 
+    // When a real ROM music track is playing for the active mood, do not run procedural synth music!
+    if (this.activeBufferTrack && this.activeBufferTrack.mood === this.mood) {
+      return;
+    }
+
     const lookaheadSec = 0.14;
     const now = this.ctx.currentTime;
 
-    // Resync scheduler if tab was suspended
     if (this.nextStepTime < now - 0.35) {
       this.nextStepTime = now + 0.05;
     }
@@ -156,7 +294,6 @@ export class MusicEngine {
     const pattern = BASS_PATTERNS[this.mood];
     const bassHz = pattern[step % pattern.length];
 
-    // 1. Pulsing analog synth bass
     if (bassHz > 0) {
       const intense = this.mood === 'combat' || this.mood === 'intense';
       this.triggerBassNote(
@@ -168,7 +305,6 @@ export class MusicEngine {
       );
     }
 
-    // 2. Percussion & high-tension layers for combat / intense
     if (this.mood === 'combat' || this.mood === 'intense') {
       if (step % 4 === 0 || (this.mood === 'intense' && step === 14)) {
         this.triggerKick(t, this.mood === 'intense' ? 0.38 : 0.3);
@@ -179,13 +315,11 @@ export class MusicEngine {
       if (step % 2 === 1 || (this.mood === 'intense' && step % 2 === 0)) {
         this.triggerHat(t, step % 2 === 1 ? 0.09 : 0.045);
       }
-      // Urgent Conduit synth tension ping
       if ((step === 0 || step === 6 || step === 10) && this.mood === 'intense') {
         const leadHz = step === 6 ? 622.25 : step === 10 ? 587.33 : 523.25;
         this.triggerLeadPing(t, leadHz, stepDur * 1.2, 0.08);
       }
     } else if (this.mood === 'ambient' || this.mood === 'stealth' || this.mood === 'menu') {
-      // Sparse eerie Conduit sonar/pulse accents
       if (step === 0 || step === 8) {
         this.triggerKick(t, 0.12);
       }
@@ -289,6 +423,22 @@ export class MusicEngine {
 
   public dispose(): void {
     this.disposed = true;
+    const tracks = [
+      ...(this.activeBufferTrack ? [this.activeBufferTrack] : []),
+      ...this.fadingTracks,
+    ];
+    for (const tr of tracks) {
+      try {
+        tr.source.stop();
+        tr.source.disconnect();
+        tr.gain.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    this.activeBufferTrack = null;
+    this.fadingTracks = [];
+
     try {
       this.padOscA?.stop();
       this.padOscB?.stop();

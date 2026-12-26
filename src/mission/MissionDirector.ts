@@ -83,6 +83,7 @@ export class MissionDirector implements IMissionSubsystem {
   // Fallback local stats if getStats isn't provided
   private fallbackStats: MissionStats;
   private doorInteractPrompt: string | null = null;
+  private lockedDoorBeepCooldown = 0;
 
   // Initial door states snapshot for clean reset()
   private readonly initialDoorStates = new Map<string, { locked: boolean; isOpen: boolean; pos?: Vector3 }>();
@@ -166,6 +167,7 @@ export class MissionDirector implements IMissionSubsystem {
             }
           }
           if (unlockedAny) {
+            this.eventBus.emit('audio:play', { id: 'ase_unlock', volume: 0.85 });
             this.radio.enqueue(CONTAGION_RADIO.aseDoorUnlocked);
           }
         }
@@ -260,6 +262,7 @@ export class MissionDirector implements IMissionSubsystem {
 
     const spawned = this.spawnEncounter(['wave_2', 'wave_ticket', 'ticket_wave'], 'ticket');
     this.radio.enqueue(CONTAGION_RADIO.ticketHall, 0.3);
+    this.radio.enqueue(CONTAGION_RADIO.ticketHallFollowup, 0.35);
 
     this.objectives.setObjective({
       id: 'obj_ticket_hall',
@@ -362,6 +365,11 @@ export class MissionDirector implements IMissionSubsystem {
 
     this.unlockDoorsInZone('metro_station');
     this.radio.playUrgent(CONTAGION_RADIO.metroBoardNow);
+    this.eventBus.emit('audio:play', {
+      id: 'subway_door',
+      position: this.level.metroExit.boardingPoint,
+      volume: 0.85,
+    });
     this.eventBus.emit('audio:play', {
       id: 'metro_horn',
       position: this.level.metroExit.boardingPoint,
@@ -630,9 +638,14 @@ export class MissionDirector implements IMissionSubsystem {
           this.climaxBlastFired = true;
           const blastPos = this.level.metroExit.boardingPoint;
           this.eventBus.emit('audio:play', {
-            id: 'explosion_canister',
+            id: 'subway_crash',
             position: blastPos,
             volume: 1.0,
+          });
+          this.eventBus.emit('audio:play', {
+            id: 'explosion_canister',
+            position: blastPos,
+            volume: 0.9,
           });
           this.eventBus.emit('vfx:spawn', {
             type: 'explosion',
@@ -691,6 +704,9 @@ export class MissionDirector implements IMissionSubsystem {
 
   private updateDoors(playerPos: Vec3, dt: number): void {
     this.doorInteractPrompt = null;
+    if (this.lockedDoorBeepCooldown > 0) {
+      this.lockedDoorBeepCooldown = Math.max(0, this.lockedDoorBeepCooldown - dt);
+    }
 
     for (const door of this.level.doors) {
       const dist = Math.hypot(
@@ -703,6 +719,14 @@ export class MissionDirector implements IMissionSubsystem {
           this.doorInteractPrompt = door.requiresAseId
             ? 'LOCKED: Scan Security Node with ASE [E] or eliminate hostiles'
             : 'LOCKED: Eliminate hostiles to open security door';
+          if (dist < 2.2 && this.lockedDoorBeepCooldown <= 0) {
+            this.lockedDoorBeepCooldown = 2.5;
+            this.eventBus.emit('audio:play', {
+              id: 'door_locked',
+              position: door.position,
+              volume: 0.7,
+            });
+          }
         }
         continue;
       }
@@ -794,6 +818,10 @@ export class MissionDirector implements IMissionSubsystem {
         rotationY: 0,
       });
     }
+    this.eventBus.emit('audio:play', {
+      id: 'checkpoint',
+      volume: 0.7,
+    });
   }
 
   private isBeatAtLeast(target: MissionBeat): boolean {
@@ -938,6 +966,7 @@ export class MissionDirector implements IMissionSubsystem {
     this.climaxTimer = 0;
     this.climaxBlastFired = false;
     this.doorInteractPrompt = null;
+    this.lockedDoorBeepCooldown = 0;
     this.scannedDiskIds.clear();
     this.fallbackStats = createInitialStats(this.trustDiskTotal);
 
